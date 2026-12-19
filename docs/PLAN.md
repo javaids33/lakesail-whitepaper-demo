@@ -17,6 +17,32 @@ Parts of it, yes. I did not find anyone attaching general, executable code to Ic
 opening is everything that product does not cover: code beyond SQL, rollback of code with data, and
 tables that keep working outside AWS.
 
+## Expected impact
+
+**Measured here, on small demo tables**
+
+| Change | Result |
+| --- | --- |
+| Undoing a bad release | 1 metadata commit, 37 ms, no job re-run |
+| Reproducing an old result after its input changed | Row for row |
+| Moving tables to a second site | 3 tables refreshed there from the code they carried |
+| Storage cost | About 220 KiB per refresh for a Rust transform. Hourly refreshes add about 2 GB per table per year if snapshots are never expired |
+
+**Judgement, not measured**
+
+| Who | Impact | Why |
+| --- | --- | --- |
+| Data teams | High for audits and bad releases | The answer to "what built this?" is in the table |
+| Storage vendors | High if adopted | Storage starts doing compute work, which S3-compatible vendors lack |
+| Iceberg users in general | Small but real | The statistics fix helps anyone who stores extra blobs |
+| Teams happy with dbt or Airflow plus git | Low | They can already find the code. The gain is rollback and portability |
+
+Rollback covers one table. Tables built from it refresh on the next run, and anything already sent to
+another system stays sent.
+
+The biggest unknown is demand: no customer has been asked yet. The biggest technical risk is trust,
+because running code found in storage needs key management that is not built.
+
 ## Product 1: table code on LakeSail
 
 Works today on stock Sail 0.8.0. Sail already has branches, snapshot properties, pinned reads and
@@ -25,7 +51,7 @@ fast-forward, so no Sail change is required to start.
 | Step | Done when |
 | --- | --- |
 | Now | The 10 checks in this repo pass |
-| Next | Sail keeps existing Puffin blobs (patch in `upstream/`) |
+| Next | Sail keeps existing Puffin blobs (unfinished patch in `upstream/`) |
 | Then | Discuss with LakeSail: `CALL system.attach_code` and `CALL system.run_code`, so the branch and attach steps happen inside Sail in one commit |
 | Later | A/B runs: each variant on its own branch, compared, and the winner fast-forwarded |
 
@@ -39,7 +65,7 @@ trusted keys, and nothing else.
 | Now | The 7 runtime checks and 5 second-site checks pass on a laptop |
 | Next | Streams data in batches, runs several workers with leases, handles keys and access per table |
 | Then | A pilot with one on-premises operator |
-| Later | A vendor embeds it |
+| Later | A vendor embeds it. The [README](../README.md#where-this-could-grow-aws-runs-it) sketches the AWS version |
 
 **On selling to AWS.** Lead with on-premises S3-compatible storage instead. Those vendors lack an
 answer to S3 Tables, and the timing helps: MinIO's images can no longer be pulled from Docker Hub or

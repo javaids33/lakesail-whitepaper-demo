@@ -44,17 +44,75 @@ Iceberg metadata can already point to one Puffin statistics file per snapshot. T
 file as an extra blob: a signed, content-addressed bundle holding a manifest, the source and any
 compiled artifact. See [the format](docs/FORMAT.md).
 
+## Where this could grow: AWS runs it
+
+Today one small process polls the catalog and runs the code it finds. AWS already operates every part
+needed to replace that process. **Nothing in this section is built yet.**
+
+```mermaid
+flowchart LR
+  cron[EventBridge Scheduler<br/>cron] --> d[Dispatcher]
+  commit[Commit to an input table] --> d
+  d -->|reads code and checks signature| t[(Iceberg table<br/>data + code)]
+  d --> l[Lambda<br/>sandbox + table code]
+  l -->|rows and code, one commit| t
+  l -.->|only if the operator allows it| v[Private network]
+```
+
+1. **A trigger fires.** Either a cron schedule in
+   [EventBridge Scheduler](https://docs.aws.amazon.com/lambda/latest/dg/with-eventbridge-scheduler.md),
+   or a commit to an input table. S3 Tables records `UpdateTableMetadataLocation` calls
+   [in CloudTrail](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-logging.html),
+   which can feed an EventBridge rule.
+2. **A dispatcher reads the table.** It finds the code, checks the signature and skips the run if no
+   input has changed.
+3. **A Lambda runs the code.** The same WASM file runs unchanged inside a Lambda that contains the
+   sandbox. Nobody deploys a function per table.
+4. **The Lambda commits** rows and code together, as the runtime does now.
+
+### What the table would declare
+
+Two new manifest fields, both proposals:
+
+```json
+{
+  "schedule": "cron(0 6 * * ? *)",
+  "network": "orders-db"
+}
+```
+
+`network` is a name, not a subnet or security group. The operator maps that name to
+[real VPC settings](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html) in their own
+account. This keeps the table portable, and a table can never grant itself network access. The
+sandbox has no network today, so this also needs a controlled way to open connections.
+
+### Why AWS might want it
+
+- It reuses the scheduler, Lambda fleet, networking and billing AWS already has.
+- Storage customers start using compute without building a pipeline first.
+- It covers code beyond SQL, which AWS's managed materialized views do not.
+
+### What limits it
+
+- [A Lambda run](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html) stops at
+  15 minutes and 10 GB of memory. Larger tables need batching, or a container service such as Fargate.
+- Two triggers can arrive together. Iceberg rejects a conflicting commit, but the dispatcher still
+  needs a lock per table to avoid paying for the same work twice.
+- The table stays portable only if the format stays open. On-premises, the same table would run from
+  the operator's own scheduler.
+
 ## Known limits
 
 - **`compute_table_stats` erases the code** in Spark (Iceberg 1.12) and Sail 0.8.0, and so does
   Trino's `ANALYZE` unless table metadata lists the blob. Listing it makes the table unreadable in
-  PyIceberg 0.12. Fixes are in [`upstream`](upstream); until they ship, a stripped table is reported
+  PyIceberg 0.12. Fixes are in [`upstream`](upstream) (the Sail one is unfinished); until they ship, a stripped table is reported
   as missing its code rather than run.
 - The runtime is a single process that holds inputs in memory. It is a proof, not a service to deploy.
 - The demo creates a throwaway signing key on each run. Real key management is not built.
 
 ## More
 
+- [Pick up the work here: status, plan and next steps](HANDOFF.md)
 - [Review of the original rake implementation](docs/REVIEW.md)
 - [Product plan, competitors and upstream strategy](docs/PLAN.md)
 - [Which engines keep the code, measured](docs/INTEROP.md)
