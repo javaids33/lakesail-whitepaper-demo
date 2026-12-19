@@ -96,7 +96,7 @@ That is the point of both choices. No single company, engine or language should 
 
 ## Block 4: wake up, run, close
 
-Most data systems keep a machine running all day, waiting for work. This doesn't need one.
+Many data systems keep a machine running all day, waiting for work. This doesn't need one.
 
 ![A timer says do sales at 2 a.m. A small program wakes, reads the recipe on the table, cooks with Sail or in a sandbox, serves if the checks pass, and leaves. The whole visit takes about two seconds](wake-run-close.png)
 
