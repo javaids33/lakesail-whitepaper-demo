@@ -4,7 +4,7 @@
     {
       "claim": "A Rust transform compiled to WASM builds the table in a sandbox",
       "ok": true,
-      "detail": "475 rows, 872 KiB, compute 1059 ms, commit 601 ms"
+      "detail": "475 rows, 872 KiB, compute 855 ms, commit 249 ms"
     },
     {
       "claim": "Rows and code land in one catalog commit",
@@ -34,7 +34,7 @@
     {
       "claim": "An endless loop is cut off and the old data stays",
       "ok": true,
-      "detail": "4.9 s"
+      "detail": "3.8 s"
     }
   ]
 }

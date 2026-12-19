@@ -12,6 +12,8 @@ We tested it with LakeSail's Sail engine, an S3-compatible store and a standard 
 
 - A file dropped in a bucket started a run that built, checked and published three tables.
 - With that file deleted, new input data started the next run from the code found on the tables.
+- A scheduled process started Sail, ran the code it found on a table, and exited in about two seconds.
+- Candidate versions were built beside a live table, compared with it, and promoted or dropped.
 - One call rolled back the rows and the code of all three tables.
 - Five separate records of every run agreed with each other.
 
@@ -98,6 +100,18 @@ has already run, from the tables.
 
 ![A signed job file or a commit to the orders table starts the dispatcher, which starts LakeSail, which publishes three tables. Later runs read the code from the tables](s3-trigger.png)
 
+**Scheduled runs.** A schedule holds a time and a section of the lake (a namespace). It starts one process, which
+finds the stale tables in that section, runs the code on them and exits. Sail is started inside that process, and
+only if a table with SQL code needs it. WebAssembly code runs in a sandbox beside Sail.
+
+![A schedule starts one short process. It pulls the code from the table, runs it on Sail or in a WASM sandbox, commits the new rows with the same code, and closes](wake-run-close.png)
+
+**A/B validation.** Each candidate version is built on its own branch from the input snapshots the live table used,
+so any difference in the rows comes from the code. The winner is fast-forwarded to `main`, and the next scheduled run
+uses its code. This compares outputs. It does not split live traffic.
+
+![Three candidate versions are built from the same orders. One changes all 14 days and is dropped, one gives identical rows and is promoted, and one fails its checks and is dropped](ab-validation.png)
+
 ## Test setup
 
 | Part | Used |
@@ -138,6 +152,11 @@ To test the comparison itself, we altered the records in five ways, one at a tim
 | Test | Result |
 | --- | --- |
 | File lands in the bucket, three tables published | 4.8 to 6.0 s |
+| Scheduled run with new data, start to exit | 1.6 to 3.3 s. 0.2 to 0.7 s of that starts Sail |
+| Scheduled run with nothing new | 1.1 to 1.2 s. Sail is not started |
+| Scheduled run for one section | Other sections unchanged |
+| Candidate that passes its gates but is wrong | The comparison shows all 14 rows changed |
+| Candidate built before the latest refresh | Promotion refused |
 | Roll back three tables, rows and code | 237 ms |
 | Roll back one table | 43 to 65 ms, no job re-run |
 | Re-run an old snapshot after its input changed | Every row matches |
@@ -148,7 +167,7 @@ To test the comparison itself, we altered the records in five ways, one at a tim
 | New data after a rollback | Rollback stays until someone releases it |
 | Three tables copied to a second site | They refresh there from the code they carry |
 
-In total 60 checks pass: 38 for the storage-triggered flow, 10 for a single table on Sail, 7 for a
+In total 72 checks pass: 38 for the storage-triggered flow, 12 for scheduled runs and A/B validation, 10 for a single table on Sail, 7 for a
 WebAssembly runtime and 5 for the second site.
 
 ### A bug found on the way
@@ -180,13 +199,22 @@ LakeSail's roadmap.
 | --- | --- | --- |
 | Hold the table | Iceberg on an S3-compatible store | S3 Tables |
 | Notice a change | Storage events | CloudTrail events through EventBridge |
-| Run on a schedule | Not built | EventBridge Scheduler |
+| Run on a schedule | cron | EventBridge Scheduler |
 | Run the code | Sail | Lambda, or containers for larger jobs |
 | Vouch for the code | A throwaway key | KMS |
 | Decide what it may touch | Not built | IAM roles and Lake Formation |
 | Prove what happened | The store's audit log | CloudTrail |
 
 ![On AWS, a schedule or a commit would start a dispatcher that reads the code from the table, checks it, and starts a Lambda that commits rows and code together](aws-idea.png)
+
+An S3 table bucket is divided into namespaces, so each can act as a section with its own tables, code and
+schedule:
+
+![An idea: schedules for sales, finance and operations each start a short Lambda, which reads the code from its section of one S3 table bucket, commits the result and shuts down](aws-sections.png)
+
+Sail inside a Lambda has not been tried. Lambda allows
+[30 minutes and 10 GB of memory](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html), so larger
+tables would need containers.
 
 If AWS adopted this, scheduling, compute, access and audit would attach to the table instead of to a
 pipeline beside it. S3 Tables would then be a place to run and manage Iceberg tables, not only to store
@@ -221,8 +249,33 @@ What is missing is the link between a version of the data and the exact program 
 Version 4 would help: constraints are close to the gates in a bundle, relative locations make moving tables
 simpler, and cheaper commits suit branch-based publishing.
 
-The spec calls statistics files informational, so an engine may drop what they hold. A dependable version of
-this pattern needs an official blob type, which takes a proposal, a discussion and a vote.
+## What has to change, and where
+
+The spec calls statistics files informational, so an engine may drop what they hold. A dependable version of this
+pattern needs the changes below. Iceberg itself would never run code. It would define where a table's code is kept, how to
+recognise it, and that tools must not lose it.
+
+| Where | Change | State |
+| --- | --- | --- |
+| apache/iceberg, `format/puffin-spec.md` | A blob type for table code, such as `table-code-v1`: package layout, signature, recorded inputs | Not proposed. Needs a vote |
+| apache/iceberg, `format/spec.md` | Writers that replace a statistics file or compact a table carry the code forward. Reading a table never runs it | Not proposed. Needs a vote |
+| apache/iceberg, `StandardBlobTypes.java` | Add the type | After the vote |
+| apache/iceberg, Spark statistics action | Keep blobs it did not recompute | Draft [#19609](https://github.com/apache/iceberg/pull/19609), Spark 4.2 only |
+| apache/iceberg, compaction | Copy the code to the new snapshot | Not started |
+| apache/iceberg-python | Open tables with unknown blob types | [#4936](https://github.com/apache/iceberg-python/pull/4936), approved, not merged |
+| apache/iceberg-python | Functions to attach and read table code | Not started |
+| lakehq/sail | Keep blobs when computing statistics | [#3374](https://github.com/lakehq/sail/pull/3374), awaiting review |
+| lakehq/sail | Keep the code through compaction. Commands to attach and run it | Not started |
+| trinodb/trino | `ANALYZE` already keeps blobs listed in table metadata. Compaction needs the same rule | Not started |
+| S3 Tables | Managed maintenance follows the same rule | AWS only, not open source |
+
+The table format version, data files, REST catalog API and read-only engines need no change.
+
+Spec changes follow Iceberg's [improvement process](https://iceberg.apache.org/contribute/): an issue, a design
+document, a dev-list discussion and a vote with three positive votes from the project management committee. The
+[deletion vector blob](https://github.com/apache/iceberg/pull/11238) shows that Puffin can hold more than
+statistics. An [HLL sketch blob](https://github.com/apache/iceberg/pull/18513) is going through these steps now, and a
+[KLL one](https://github.com/apache/iceberg/pull/8202) has been open since 2023.
 
 ## Related work
 
@@ -258,10 +311,11 @@ If those hold up, the next step is a standard blob type for table code, proposed
 
 ## Reproduce it
 
-You need Docker. The first command runs the 38 checks. The second opens the same flow as a page at
-`http://127.0.0.1:18091`.
+You need Docker. The first command runs the 38 checks, and the second opens the same flow as a page at
+`http://127.0.0.1:18091`. The third runs the 12 checks for scheduled runs and A/B validation.
 
 ```bash
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2e
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml --profile triggered up -d --build triggered
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.schedule_demo
 ```

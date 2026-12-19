@@ -98,10 +98,10 @@ def check_gates(result: pa.Table, gates: list[dict]) -> list[str]:
     return failures
 
 
-def tick(catalog: Catalog, trusted: set[str]) -> list[RunResult]:
-    """Visit every table once and refresh the stale ones."""
+def tick(catalog: Catalog, trusted: set[str], section: str | None = None) -> list[RunResult]:
+    """Visit every table once, or those in one namespace, and refresh the stale ones."""
     results = []
-    for namespace in catalog.list_namespaces():
+    for namespace in [(section,)] if section else catalog.list_namespaces():
         for identifier in catalog.list_tables(namespace):
             name = ".".join(identifier)
             try:

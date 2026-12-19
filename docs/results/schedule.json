@@ -1,0 +1,72 @@
+[
+  {
+    "title": "Scheduled runs: start, work, stop",
+    "steps": [
+      {
+        "claim": "With nothing new, it exits without starting Sail",
+        "ok": true,
+        "detail": "1.1 s"
+      },
+      {
+        "claim": "With new orders, it starts its own Sail, runs the SQL found on the table and exits",
+        "ok": true,
+        "detail": "1.6 s in all, 164 ms to start Sail"
+      },
+      {
+        "claim": "Only that section of the bucket was touched",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "claim": "The other section has a WASM program, which runs without Sail",
+        "ok": true,
+        "detail": "2.8 s in all"
+      },
+      {
+        "claim": "Both results reproduce row for row from the code on the tables",
+        "ok": true,
+        "detail": ""
+      }
+    ]
+  },
+  {
+    "title": "A/B validation on branches",
+    "steps": [
+      {
+        "claim": "Candidates are built next to the live table, which does not move",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "claim": "One passes every check, yet the comparison shows that every day changed",
+        "ok": true,
+        "detail": "revenue 23,344,676.50 -> 26,504,967.47"
+      },
+      {
+        "claim": "One is a rewrite that gives exactly the same rows",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "claim": "One breaks a check and cannot be promoted",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "claim": "Promoting the winner makes its code live, and the other branches are gone",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "claim": "The next scheduled run uses the winner's code. Nobody told the scheduler",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "claim": "A candidate built before the latest refresh cannot overwrite it",
+        "ok": true,
+        "detail": "Cannot fast-forward: main is not an ancestor of try_a2bc97285c72"
+      }
+    ]
+  }
+]

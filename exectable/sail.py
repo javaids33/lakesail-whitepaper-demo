@@ -38,16 +38,26 @@ def bind(query: str, tables: dict[str, str], pins: dict[str, int]) -> str:
 
 
 def run(spark, catalog: Catalog, bundle: Bundle, signed: dict[str, str]) -> RunResult:
+    branch = f"run_{uuid.uuid4().hex[:8]}"
+    result = build(spark, catalog, bundle, signed, branch, pin_inputs(catalog, bundle))
+    clock = _Clock(result.timings_ms)
+    publish(spark, result.target, branch)
+    clock.lap("publish")
+    result.rows = spark.sql(f"SELECT COUNT(*) AS n FROM {result.target}").collect()[0].n
+    return result
+
+
+def build(spark, catalog: Catalog, bundle: Bundle, signed: dict[str, str], branch: str,
+          pins: dict[str, int]) -> RunResult:
+    """Build, attach the code and check, all on a branch. Readers of `main` see nothing."""
     from pyspark.sql.functions import lit
 
     target = bundle.manifest["target"]
     timings: dict[str, int] = {}
     clock = _Clock(timings)
 
-    pins = pin_inputs(catalog, bundle)
     df = spark.sql(render(bundle, pins))
     ensure_table(spark, catalog, target, df)
-    branch = f"run_{uuid.uuid4().hex[:8]}"
     spark.sql(f"ALTER TABLE {target} CREATE BRANCH {branch}").collect()
     clock.lap("prepare")
 
@@ -68,12 +78,13 @@ def run(spark, catalog: Catalog, bundle: Bundle, signed: dict[str, str]) -> RunR
     clock.lap("gates")
     if failures:
         raise GateFailed(failures)  # the branch stays behind for inspection
+    return RunResult(target, bundle.version, snapshot_id, 0, pins, timings)
 
+
+def publish(spark, target: str, branch: str) -> None:
+    """Point `main` at the branch. Refused if `main` has moved since the branch was made."""
     spark.sql(f"CALL lake.system.fast_forward('{target}', 'main', '{branch}')").collect()
     spark.sql(f"ALTER TABLE {target} DROP BRANCH {branch}").collect()
-    clock.lap("publish")
-    rows = spark.sql(f"SELECT COUNT(*) AS n FROM {target}").collect()[0].n
-    return RunResult(target, bundle.version, snapshot_id, rows, pins, timings)
 
 
 def rollback(spark, target: str, snapshot_id: int) -> None:

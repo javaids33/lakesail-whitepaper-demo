@@ -47,6 +47,12 @@ The same flow as an automatic proof with 38 checks:
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2e
 ```
 
+Scheduled runs and A/B validation, with 12 checks:
+
+```bash
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.schedule_demo
+```
+
 ## What is proven
 
 **Product 1**
@@ -55,6 +61,13 @@ docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2
 - A release that breaks a gate never reaches `main`.
 - An old snapshot still reproduces row for row after its input table has changed.
 - The code survives compaction and snapshot expiry. A manual write that bypasses the code is detected.
+
+**Scheduled runs and A/B validation** ([`wake.py`](exectable/wake.py), [`ab.py`](exectable/ab.py))
+- A schedule starts one process for one namespace. It finds stale tables, starts its own Sail only if needed,
+  runs the code on the tables and exits. Also run once from real cron. WASM code runs beside Sail, not in it.
+- Candidate versions are built on branches from the same inputs as the live table, compared with it, then
+  promoted or dropped. The next scheduled run uses the winner's code.
+- A candidate built before the latest refresh cannot be promoted.
 
 **Started by S3, one bundle for three tables**
 - A signed file lands in a bucket, and the storage event starts a run on Sail. All three tables are built
@@ -127,7 +140,7 @@ sandbox has no network today, so this also needs a controlled way to open connec
 ### What limits it
 
 - [A Lambda run](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html) stops at
-  15 minutes and 10 GB of memory. Larger tables need batching, or a container service such as Fargate.
+  30 minutes and 10 GB of memory. Larger tables need batching, or a container service such as Fargate.
 - Two triggers can arrive together. Iceberg rejects a conflicting commit, but the dispatcher still
   needs a lock per table to avoid paying for the same work twice.
 - The table stays portable only if the format stays open. On-premises, the same table would run from

@@ -8,8 +8,9 @@ Everything needed to continue is in this repo or in the pull requests below.
 | --- | --- |
 | Product 1, table code on LakeSail | Works. 10 of 10 checks |
 | S3 starts a job, one bundle builds three tables | Works. 38 of 38 checks, comparing five separate records of each run |
+| Scheduled runs and A/B validation | Works. 12 of 12 checks. Also fired once from real cron |
 | Product 2, table-side runtime | Works as a proof. 7 of 7 checks, plus 5 of 5 for the second site |
-| PyIceberg fix | Open: [apache/iceberg-python#4936](https://github.com/apache/iceberg-python/pull/4936) |
+| PyIceberg fix | Approved by a reviewer, not merged: [apache/iceberg-python#4936](https://github.com/apache/iceberg-python/pull/4936) |
 | Sail fix | Open: [lakehq/sail#3374](https://github.com/lakehq/sail/pull/3374) |
 | Iceberg fix | Draft [apache/iceberg#19609](https://github.com/apache/iceberg/pull/19609). Read it fully before marking it ready |
 | Paper and Substack article | Written, in [`docs/article`](docs/article). The owner posts to Substack |
@@ -24,7 +25,9 @@ You need Docker and git.
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo
 # S3 starts jobs on Sail: 38 checks
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2e
-# The same as a page: http://127.0.0.1:18091
+# Scheduled runs and A/B validation: 12 checks
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.schedule_demo
+# The S3 flow as a page: http://127.0.0.1:18091
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml --profile triggered up -d --build triggered
 # Product 1 as a page: http://127.0.0.1:18090
 docker compose -f deploy/compose.yaml --profile live up -d --build live
@@ -49,7 +52,8 @@ them. Without `--no-deps`, Compose puts them back.
 
 ## Not tested yet
 
-- Anything on AWS.
+- Anything on AWS, including Sail inside a Lambda.
+- Scheduled runs for bundles that build several tables. `exectable/wake.py` leaves those to the dispatcher.
 - The `runtime` service in `deploy/compose.yaml`, which runs product 2 continuously.
 - Sail's own orphan-file cleanup.
 - The Iceberg fix on Spark versions other than 4.2.

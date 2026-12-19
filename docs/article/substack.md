@@ -1,6 +1,6 @@
 # Your table should know how to rebuild itself
 
-*Introducing table bundles: like an .exe for an Iceberg table. What it means for LakeSail, what AWS could take off your hands, and why it is a natural next step for Iceberg.*
+*Introducing table bundles: like an .exe for an Iceberg table. What it means for LakeSail, what AWS could take off your hands, and what Iceberg would need to change.*
 
 Pick any number on a dashboard and ask what produced it. The rows are in a table. The code is in a git
 repository, if you can find the right one. The schedule is in an orchestrator. The permissions are
@@ -48,7 +48,25 @@ It could go further. Today our own program does the steps around Sail, and each 
 commits per table. If Sail had a built-in "run this table's code" command, it could do the same in fewer. That
 is our suggestion, not something on LakeSail's roadmap.
 
-The comparison has limits. A bundle with SQL still needs an engine that understands that SQL. Our compiled
+### Wake up, run, close
+
+An .exe does not sit in memory all night waiting for you. A bundled table does not need to either. A schedule
+knows two things: a time, and a section of the lake. Everything else is on the tables.
+
+![A schedule starts one short process. It pulls the code from the table, runs it on Sail or in a WASM sandbox, commits the new rows with the same code, and closes](wake-run-close.png)
+
+We ran this with plain cron:
+
+1. Cron started one small process and told it only "sales" and which signer to trust.
+2. It looked at the sales tables and found one whose orders had changed.
+3. It started its own copy of Sail, in about half a second, and ran the SQL it found on that table.
+4. It checked the result, published it and shut down.
+
+The whole thing took about two seconds, and nothing was left running. When there was nothing new, it left without
+starting Sail at all. A table whose code is a compiled WebAssembly program went through the same steps. That
+program runs in a small sandbox next to Sail, not inside it.
+
+The comparison with an .exe has limits. A bundle with SQL still needs an engine that understands that SQL. Our compiled
 version, which uses WebAssembly, is closer to a real .exe. And as with any .exe, you should not run one from a
 stranger, so every bundle is signed and unknown signers are refused.
 
@@ -60,6 +78,8 @@ and automatic refreshes wait until you release them.
 
 **"Where does this number come from?" has an answer.** The code, its version and its exact inputs are on the
 table. An analyst or auditor does not need access to the repository, or the person who wrote it.
+
+**You can try a change next to the real thing.** More on this below.
 
 **Handovers get smaller.** When a team changes or someone leaves, the table still explains itself. There is
 less to write down and less to lose.
@@ -77,6 +97,35 @@ up to date there.
 We tested the rollback, the rebuild, the grouped release and the move. The effect on a real team's week is
 our expectation, not something we have measured. It should matter most to teams with audits, many
 hand-offs or data in several places. If you have a few tables and a tidy repository, you will gain less.
+
+## Testing two versions side by side
+
+Teams often test a pipeline change in a copy of production that is never quite the same. With bundles, a team
+can build the new version inside the real table, on a branch that readers do not see.
+
+We tried three changes to a live revenue table at once:
+
+![Three candidate versions are built from the same orders. One changes all 14 days and is dropped, one gives identical rows and is promoted, and one fails its checks and is dropped](ab-validation.png)
+
+- **A looked fine and was wrong.** It passed every check. But it counted cancelled orders, so the comparison
+  showed that all 14 days had changed.
+- **B was a safe rewrite.** Every row was identical, so we promoted it.
+- **C broke a check** and could not be promoted.
+
+All three read the same fixed version of the orders, so any difference had to come from the code. Readers kept
+seeing the live table the whole time.
+
+For the team, the working day would look like this:
+
+1. Write the change and sign it.
+2. Build it on a branch of the real table.
+3. Compare it with what is live.
+4. Promote it or drop it. If it turns out badly later, roll back.
+
+There is no separate deployment. After we promoted B, the next scheduled run picked up B's code by itself. And a
+version built before the latest refresh was refused, so an old test cannot overwrite newer data.
+
+This compares the data two versions produce. It does not split live users between them, as a website A/B test does.
 
 ## What gets added to the metadata
 
@@ -202,13 +251,28 @@ it. AWS already runs a version of every one of them:
 - **Storing and tidying the table:** S3 Tables. We used an S3-compatible store.
 - **Noticing new data:** EventBridge. We wrote a small service.
 - **Running the code:** Lambda, or containers for larger jobs. We ran Sail ourselves.
+- **Starting on time:** EventBridge Scheduler. We used cron.
 - **Vouching for the code:** KMS. We used a throwaway key.
 - **Deciding what it may touch:** IAM and Lake Formation. We have not built this.
 - **Recording what happened:** CloudTrail. We kept our own logs.
 
-![On AWS, a schedule or a commit would start a dispatcher that reads the code from the table, checks it, and starts a Lambda that commits rows and code together](aws-idea.png)
+**We have not built the AWS version.** This is how we picture it:
 
-**We have not built the AWS version.** If AWS built it in, this is what we would expect:
+![An idea: schedules for sales, finance and operations each start a short Lambda, which reads the code from its section of one S3 table bucket, commits the result and shuts down](aws-sections.png)
+
+S3 Tables already lets you divide one bucket into named sections. Picture one for sales, one for finance and one
+for operations. Each section holds its tables, and the tables hold their own business logic.
+
+The schedule only knows when to look and where. It starts a Lambda, the Lambda reads the code from that section,
+runs it, commits and shuts down. Between runs, no server is waiting and nothing is billed for compute. **The bucket
+stops being a place where data is kept and becomes a data lake that runs itself.**
+
+This is the same wake, run and close we tested with cron, and our test also refreshed one section without touching
+another. What we have not tried is Sail inside a Lambda. A Lambda can run for
+[up to 30 minutes with 10 GB of memory](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html),
+so larger tables would need a container.
+
+If AWS built this in, we would expect:
 
 - **Setup mostly disappears.** You would put a signed table in a bucket and approve what it may touch. There
   would be no pipeline to register and no servers to look after.
@@ -249,10 +313,63 @@ Version 4, still being developed, points the same way. It adds constraints, whic
 should meet. It adds relative file locations, which make tables easier to move. And it aims to make small commits
 cheaper, which would help a pattern that makes several.
 
-Our part is deliberately small. We use places Iceberg already provides and do not change the format. There is
-one honest catch: Iceberg treats statistics files as optional information, so engines are free to drop what we
-put there. A lasting version needs an official entry type for table code. That takes a proposal, a public
-discussion and a vote, and it should build on the materialized view work.
+## What has to change, and where
+
+Everything above runs today without changing Iceberg. But it is not safe to rely on yet. Iceberg treats statistics
+files as optional information, so any tool may drop what we put there.
+
+What we would ask for is small. **Iceberg would not run any code.** It would only agree on where a table's code is
+kept, how to recognise it, and that tools must not lose it. Running it stays a choice for each engine.
+
+**1. The Iceberg specification** ([apache/iceberg](https://github.com/apache/iceberg), the `format` folder). This is
+the change that makes it official:
+
+- In `puffin-spec.md`, add an entry type for table code, for example `table-code-v1`. It would define what is in the
+  package, how it is signed and how its inputs are recorded.
+- In `spec.md`, add a rule: a tool that rewrites a statistics file or compacts a table must carry the code forward.
+- Also state that reading a table never runs its code.
+
+**2. Iceberg's Java library** (the same repository). Spark and Trino build on it:
+
+- Add the new type to `StandardBlobTypes.java`.
+- Stop the statistics job from erasing other entries. [Our fix](https://github.com/apache/iceberg/pull/19609) is a
+  draft for the newest Spark version, and older versions would follow.
+- Carry the code forward when a table is compacted. Not started.
+
+**3. PyIceberg** ([apache/iceberg-python](https://github.com/apache/iceberg-python)):
+
+- Open tables that contain entry types it does not know. [Our fix](https://github.com/apache/iceberg-python/pull/4936)
+  has been approved by a reviewer and is waiting to be merged.
+- Add simple functions to attach and read a table's code. Today we use our own.
+
+**4. LakeSail's Sail** ([lakehq/sail](https://github.com/lakehq/sail)):
+
+- Keep the code when statistics are computed. [Our fix](https://github.com/lakehq/sail/pull/3374) is waiting for review.
+- Keep it through compaction too. Not started.
+- Add commands to attach a table's code and to run it. This is what would turn Sail into the thing that opens the .exe.
+
+**5. Trino** ([trinodb/trino](https://github.com/trinodb/trino)). Probably nothing for statistics. It already keeps
+other entries when the table's metadata lists them, which becomes safe to do once the PyIceberg fix is released.
+Compaction needs the same rule as everyone else.
+
+**6. S3 Tables.** This one is not open source. AWS would have to make sure its automatic maintenance follows the
+same rule.
+
+**What does not need to change:** the table format version, the data files, the catalog API, and every engine that
+only reads.
+
+The order matters. First the small fixes, which help people who never use bundles. Then two engines running the
+same bundled table. Then the proposal: an issue, a design document, a discussion on the developer mailing list, and
+a vote that needs [three votes in favour](https://iceberg.apache.org/contribute/) from the project's management
+committee.
+
+There is a precedent. In 2024, Iceberg added an entry type for
+[marking deleted rows](https://github.com/apache/iceberg/pull/11238), so these files already hold more than
+statistics. A proposal for [a new kind of sketch](https://github.com/apache/iceberg/pull/18513) is going through the
+same steps now. It can also stall: [one from 2023](https://github.com/apache/iceberg/pull/8202) is still open.
+
+Code is a bigger thing to ask for than a statistic. We expect hard questions about security, and about whether this
+should be part of the materialized view work instead. Those are the right questions to ask.
 
 ## What is not solved
 
@@ -295,11 +412,12 @@ builds `clean_orders` (about 88,000 rows), `daily_revenue` (14 rows) and `order_
 
 - File lands in the bucket to three tables published: 4.8 to 6.0 seconds
 - Work inside Sail for one run: 30 to 36 jobs and 58 to 64 tasks, all successful
+- Scheduled run with new data, from start to exit: 1.6 to 3.3 seconds
 - Rolling back all three tables, rows and code: 237 milliseconds
 - Rolling back a single table: 43 to 65 milliseconds, with no job re-run
 
-**Checks:** 60 in total, all passing. 38 cover the flow above, 10 a single table, 7 a WebAssembly version and
-5 a copy of the tables moved to a second site. These numbers show that it works. They are not a benchmark.
+**Checks:** 72 in total, all passing. 38 cover the flow started by S3, 12 scheduled runs and side-by-side versions, 10 a
+single table, 7 a WebAssembly version and 5 a copy of the tables moved to a second site. These numbers show that it works. They are not a benchmark.
 
 ## What we would like from you
 

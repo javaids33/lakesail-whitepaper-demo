@@ -4,7 +4,7 @@
     {
       "claim": "Sail builds the table and the snapshot carries its code",
       "ok": true,
-      "detail": "prepare 660 ms, sail_write 359 ms, attach_code 118 ms, gates 126 ms, publish 168 ms"
+      "detail": "prepare 81 ms, sail_write 99 ms, attach_code 42 ms, gates 67 ms, publish 55 ms"
     },
     {
       "claim": "The code hash is in the same Sail commit as the data",
@@ -19,7 +19,7 @@
     {
       "claim": "One rollback restores the data and the code together",
       "ok": true,
-      "detail": "1 metadata commit, 49 ms, no job re-run"
+      "detail": "1 metadata commit, 32 ms, no job re-run"
     },
     {
       "claim": "The bad release is still there to inspect",

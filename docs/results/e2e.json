@@ -10,12 +10,12 @@
       {
         "claim": "S3's own log and the dispatcher name the same upload",
         "ok": true,
-        "detail": "request 18F2C2D5C26AC9AD, etag 373292ebbdcb"
+        "detail": "request 18F2C56E47711A76, etag 1951681807a4"
       },
       {
         "claim": "The catalog's current snapshots are the ones the dispatcher says it published",
         "ok": true,
-        "detail": "3 tables, run efd897381a8d"
+        "detail": "3 tables, run 42471aad5334"
       },
       {
         "claim": "The code has one hash in the job, the dispatcher log, every snapshot and every table file",
@@ -40,7 +40,7 @@
       {
         "claim": "The clocks agree on the order: upload, start, commits, published",
         "ok": true,
-        "detail": "upload to published 6.0 s"
+        "detail": "upload to published 3.9 s"
       }
     ]
   },
@@ -55,7 +55,7 @@
       {
         "claim": "The catalog's current snapshots are the ones the dispatcher says it published",
         "ok": true,
-        "detail": "3 tables, run 8aa7a75d4247"
+        "detail": "3 tables, run 72ee88b4b1eb"
       },
       {
         "claim": "The code has one hash in the job, the dispatcher log, every snapshot and every table file",
@@ -80,7 +80,7 @@
       {
         "claim": "The clocks agree on the order: upload, start, commits, published",
         "ok": true,
-        "detail": "upload to published 5.6 s"
+        "detail": "upload to published 3.0 s"
       },
       {
         "claim": "The run's own commits did not start another run",
@@ -105,7 +105,7 @@
       {
         "claim": "A job signed by a stranger never reaches Sail",
         "ok": true,
-        "detail": "signer d1b859027b17 is not trusted"
+        "detail": "signer 9da3dd8fc0ac is not trusted"
       },
       {
         "claim": "A garbage file is refused and the dispatcher keeps running",
@@ -135,7 +135,7 @@
       {
         "claim": "One call returns rows and code of all three tables to the run before",
         "ok": true,
-        "detail": "237 ms"
+        "detail": "289 ms"
       },
       {
         "claim": "New data does not undo the rollback while the schema is on hold",
@@ -150,7 +150,7 @@
       {
         "claim": "The catalog's current snapshots are the ones the dispatcher says it published",
         "ok": true,
-        "detail": "3 tables, run ac8a9b911ae8"
+        "detail": "3 tables, run 506767a4ca0c"
       },
       {
         "claim": "The code has one hash in the job, the dispatcher log, every snapshot and every table file",
@@ -175,7 +175,7 @@
       {
         "claim": "The clocks agree on the order: upload, start, commits, published",
         "ok": true,
-        "detail": "upload to published 4.8 s"
+        "detail": "upload to published 3.7 s"
       }
     ]
   },

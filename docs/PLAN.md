@@ -92,7 +92,7 @@ fast-forward, so no Sail change is required to start.
 | Done | One bundle builds, publishes and rolls back several tables. Storage events start runs on Sail |
 | Next | Sail keeps existing Puffin blobs (fix in `upstream/`) |
 | Then | Discuss with LakeSail: `CALL system.attach_code` and `CALL system.run_code`, so the branch and attach steps happen inside Sail in one commit |
-| Later | A/B runs: each variant on its own branch, compared, and the winner fast-forwarded |
+| Done | Scheduled runs that start Sail, refresh one namespace and exit. A/B runs on branches, with the winner fast-forwarded |
 
 ## Product 2: table-side runtime
 
@@ -119,6 +119,8 @@ first step.
 | apache/iceberg-python | Load tables that contain unknown blob types | No |
 | lakehq/sail | Same `compute_table_stats` fix | No |
 | apache/iceberg | Standard blob type for table code | **Yes** |
+
+The full list, by repository and file, is in [the paper](article/paper.md#what-has-to-change-and-where).
 
 The standard blob type is the real goal, and it cannot start as a pull request. Iceberg requires a
 [proposal issue, a dev-list discussion and a vote](https://iceberg.apache.org/contribute/) for changes
