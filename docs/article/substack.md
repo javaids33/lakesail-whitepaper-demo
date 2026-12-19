@@ -1,6 +1,6 @@
 # Your table should know how to rebuild itself
 
-*Introducing table bundles: Iceberg tables that carry the code that built them. What that changes for data teams, what we tested on LakeSail, and why it points to AWS.*
+*Introducing table bundles: like an .exe for an Iceberg table. What it means for LakeSail, what AWS could take off your hands, and why it is a natural next step for Iceberg.*
 
 Pick any number on a dashboard and ask what produced it. The rows are in a table. The code is in a git
 repository, if you can find the right one. The schedule is in an orchestrator. The permissions are
@@ -22,6 +22,35 @@ We call it a *table bundle*. It needs no change to the Iceberg format.
 
 Today a pipeline owns its tables. With a bundle, the table owns its pipeline. It can say what built it, it
 can be rebuilt from what it carries, and it can go back in time as a whole.
+
+## Like an .exe, but for a table
+
+An .exe is easy to run because everything it needs to start comes in one file. You do not ask which folder
+the code is in or what to run first. You open it, and the operating system does the rest.
+
+A bundled table works the same way. The table is the program and its data together. **LakeSail's Sail is what
+opens it.**
+
+That changes what an engine is for:
+
+- **The workload arrives complete.** What to run, which inputs, which checks and where to publish all come with
+  the table. Nobody sets up a job in the engine first.
+- **The engine can be started, stopped or replaced.** It holds nothing that would be lost. In our demo the
+  service that starts Sail keeps no state either. It reads what to do from the tables.
+- **Every bundled table is work the engine can pick up.** For LakeSail, that is a new way in: point Sail at a
+  catalog, and the tables explain how to keep themselves fresh.
+- **Existing Spark SQL is a good fit.** Sail speaks Spark's language, so teams can keep the SQL they have.
+
+Sail already had every piece we needed: branches, reading a table at a fixed snapshot, fast-forward and
+rollback. We ran the released version without changing it.
+
+It could go further. Today our own program does the steps around Sail, and each refresh takes five small
+commits per table. If Sail had a built-in "run this table's code" command, it could do the same in fewer. That
+is our suggestion, not something on LakeSail's roadmap.
+
+The comparison has limits. A bundle with SQL still needs an engine that understands that SQL. Our compiled
+version, which uses WebAssembly, is closer to a real .exe. And as with any .exe, you should not run one from a
+stranger, so every bundle is signed and unknown signers are refused.
 
 ## What it changes for a team
 
@@ -49,31 +78,87 @@ We tested the rollback, the rebuild, the grouped release and the move. The effec
 our expectation, not something we have measured. It should matter most to teams with audits, many
 hand-offs or data in several places. If you have a few tables and a tidy repository, you will gain less.
 
-## What we add to Iceberg
+## What gets added to the metadata
 
 Very little. Yellow is ours, and everything else is Iceberg as it is today.
 
 ![Iceberg's layers, with our additions in yellow: a hold property in the table metadata, three entries in the snapshot summary, one blob in the statistics file, and a dispatcher and runner outside the table](what-we-add.png)
 
-**Inside the table, three additions:**
+These are real entries from our `mart.daily_revenue` table. Long values are shortened, and `inputs`, which is
+stored as a text string, is unfolded.
 
-- **One blob in the statistics file.** It holds the manifest, the SQL or compiled code, the signature and the
-  snapshot ID of every input.
-- **Three entries in the snapshot summary:** the code's hash, its version and the run ID. Any engine can show
-  them with a normal query.
-- **One table property, `table-code.hold`.** It stops automatic refreshes after a rollback.
+**1. The snapshot says what built it.** The last three lines are ours:
 
-**Outside the table, two small programs:**
+```
+"snapshot-id": 344641330652517433,
+"summary": {
+  "operation": "overwrite",
+  "total-records": "14",
+  "table-code.sha256": "d5b4e6188c1dd46b...",
+  "table-code.version": "1.0.0",
+  "table-code.run": "5bedb70be1f1"
+}
+```
 
-- **A runner**, which builds on a branch, attaches the code, runs the checks and then publishes.
-- **A dispatcher**, which listens for storage events and starts the runner. It keeps no state of its own.
+**2. The statistics file carries the code.** Iceberg already lets a snapshot have one such file, in a format
+called Puffin. We add one entry to it:
 
-**What stays the same:** the table format version, data files, manifests, the catalog and its API. An engine
-that knows nothing about bundles still reads the table normally.
+```
+{
+  "type": "rustlake-table-code-v1",
+  "snapshot-id": 344641330652517433,
+  "compression-codec": "zstd",
+  "length": 678,
+  "properties": {
+    "version": "1.0.0",
+    "kind": "sql",
+    "sha256": "d5b4e6188c1dd46b...",
+    "signer": "b1a2d2ab21e05e06...",
+    "signature": "8ad88a276bb8e968...",
+    "inputs": {
+      "orders": 5539025228445931025,
+      "clean_orders": 2134541803180406686
+    },
+    "output": "daily_revenue",
+    "run": "5bedb70be1f1"
+  }
+}
+```
 
-**What it costs:** the bundle for our three tables adds about 1.4 KB per table per refresh. A refresh also
-makes five small metadata commits per table where a plain overwrite makes one, because it goes through a
-branch. A compiled Rust program is larger, about 220 KB each time.
+Those 678 bytes are the whole program: three SQL files and a manifest. The `inputs` are the exact versions of
+the tables it read, which is what makes an old result repeatable.
+
+**3. The manifest says what to build and what to check.** This is one of its three outputs:
+
+```
+{
+  "name": "daily_revenue",
+  "target": "mart.daily_revenue",
+  "entrypoint": "daily_revenue.sql",
+  "gates": [
+    {"check": "unique", "column": "day"},
+    {"check": "not_null", "column": "revenue"}
+  ]
+}
+```
+
+**4. One table property pauses refreshes** after a rollback:
+
+```
+"table-code.hold": "true"
+```
+
+Any engine can already show which code built each version:
+
+```
+SELECT snapshot_id, summary['table-code.version']
+FROM mart.daily_revenue.snapshots
+```
+
+**What stays the same:** the format version, data files, manifests, the catalog and its API. An engine that
+knows nothing about bundles still reads the table normally.
+
+**What it costs:** about 1.4 KB per table per refresh here, or about 220 KB with a compiled Rust program.
 
 ## What we ran
 
@@ -103,48 +188,71 @@ We also tried to break it:
 - **A bad release that passed every check.** We rolled all three tables back, rows and code.
 - **New data arriving after that rollback.** The rollback stayed in place until we released it.
 
-## Why LakeSail
+We also found a bug. Computing statistics on a table erased the attached code, in Sail, Spark and Trino. We
+proposed fixes for [Sail](https://github.com/lakehq/sail/pull/3374) and
+[Iceberg's Spark integration](https://github.com/apache/iceberg/pull/19609), and one that lets
+[PyIceberg](https://github.com/apache/iceberg-python/pull/4936) open tables holding entries it does not
+recognise. They help anyone who stores more than one kind of statistic.
 
-Sail already had every piece we needed: branches, reading a table at a pinned snapshot, fast-forward and
-rollback. We added no engine features to make this work.
+## What AWS could take off your hands
 
-We did find a bug. Computing statistics on a table erased the attached code, in Sail, Spark and Trino.
-We proposed fixes for [Sail](https://github.com/lakehq/sail/pull/3374) and for
-[Iceberg's Spark integration](https://github.com/apache/iceberg/pull/19609), plus one that lets
-[PyIceberg](https://github.com/apache/iceberg-python/pull/4936) open tables holding blobs it does not
-recognise. They help anyone who stores more than one kind of statistic, whether or not they like this idea.
+LakeSail shows that the table can bring its own work. To use it today, you still have to run the parts around
+it. AWS already runs a version of every one of them:
 
-## Where the bigger impact is: AWS
-
-On one PC this is a useful trick. Built into the place where tables already live, it could change how data
-teams work, because nobody would have to assemble the parts.
-
-Everything around the table in our demo is a stand-in for something AWS already runs.
-
-- **Holding the table:** S3 Tables.
-- **Noticing a change:** S3 and CloudTrail events through EventBridge. We used storage events.
-- **Running on a schedule:** EventBridge Scheduler. We have not built this part.
-- **Running the code:** Lambda, or containers for larger jobs. We used Sail.
-- **Deciding what it may touch:** IAM roles and Lake Formation. We have not built this part.
-- **Vouching for the code:** KMS. We used a throwaway signing key.
-- **Proving what happened:** CloudTrail. We used the storage access log.
+- **Storing and tidying the table:** S3 Tables. We used an S3-compatible store.
+- **Noticing new data:** EventBridge. We wrote a small service.
+- **Running the code:** Lambda, or containers for larger jobs. We ran Sail ourselves.
+- **Vouching for the code:** KMS. We used a throwaway key.
+- **Deciding what it may touch:** IAM and Lake Formation. We have not built this.
+- **Recording what happened:** CloudTrail. We kept our own logs.
 
 ![On AWS, a schedule or a commit would start a dispatcher that reads the code from the table, checks it, and starts a Lambda that commits rows and code together](aws-idea.png)
 
-**We have not built the AWS version.** But look at what it would mean. Today S3 Tables stores a table
-and keeps it tidy. With this, a table would arrive with its own logic, and the platform would supply the
-rest: when to run, where to run, and what it may touch. Scheduling, compute, access and audit would
-attach to the table instead of to a pipeline beside it.
+**We have not built the AWS version.** If AWS built it in, this is what we would expect:
 
-The unit does not have to be one table either. In our demo one bundle owns three, published and rolled
-back as a group. A whole schema can be a single release.
+- **Setup mostly disappears.** You would put a signed table in a bucket and approve what it may touch. There
+  would be no pipeline to register and no servers to look after.
+- **Data gets fresher.** An hourly job can leave data up to an hour old. A refresh that starts when data
+  arrives does not wait for the clock. In our demo it took about 5 to 6 seconds from new file to three
+  published tables. On AWS it would depend on event delays and start-up times, which we have not measured.
+- **Connecting gets easier.** Any engine that reads Iceberg can read the table. Any team given the table gets its
+  logic, its checks and its history too.
+- **You manage tables, not pipelines.** Scheduling, compute, access and audit would attach to the table. A
+  whole schema could be one release.
 
-AWS has already started down this road with managed materialized views on S3 Tables. They cover SQL. The
-opening is everything else: compiled code, other languages, and tables that still work when they leave.
+AWS already offers managed materialized views on S3 Tables, which do this for SQL inside AWS. The opening is
+everything else: compiled code, rolling back code together with data, and tables that still work when they
+leave.
 
-That last part matters for the rest of us. The bundle format should stay open, and only the machinery
-around it should belong to a cloud. The table says what it needs. The platform decides what to allow. A
-table must never be able to grant itself access.
+So two rules matter. **The table asks, and the platform decides:** a table must never be able to grant itself
+access. And **the bundle format stays open**, so only the machinery around it belongs to a cloud.
+
+## The natural next step for Iceberg
+
+This may sound like a leap. Looking at
+[Iceberg's own spec](https://iceberg.apache.org/spec/), it looks more like the next step on a road it is
+already on:
+
+- **Version 1** made files behave like a table, with snapshots you can go back to.
+- **Version 2** added changing and deleting single rows.
+- **Version 3** added richer data types and row lineage, which tracks rows as they change.
+- **Views** got their own spec, so a saved query can be shared between engines.
+- **SQL functions** got [a spec](https://github.com/apache/iceberg/blob/main/format/udf-spec.md) this year, so
+  logic can be shared too.
+- **Materialized views** are [being discussed now](https://github.com/apache/iceberg/pull/11041): stored results
+  that remember the query and the inputs behind them.
+
+First Iceberg described data. Then it began to describe logic. **The missing piece is the link between a version
+of the data and the exact program that made it,** in any language. That is what a table bundle adds.
+
+Version 4, still being developed, points the same way. It adds constraints, which are rules a table's data
+should meet. It adds relative file locations, which make tables easier to move. And it aims to make small commits
+cheaper, which would help a pattern that makes several.
+
+Our part is deliberately small. We use places Iceberg already provides and do not change the format. There is
+one honest catch: Iceberg treats statistics files as optional information, so engines are free to drop what we
+put there. A lasting version needs an official entry type for table code. That takes a proposal, a public
+discussion and a vote, and it should build on the materialized view work.
 
 ## What is not solved
 

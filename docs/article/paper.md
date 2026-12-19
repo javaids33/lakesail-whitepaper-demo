@@ -48,6 +48,33 @@ more blob in that file.
 | Statistics file | Puffin blobs, tied to a snapshot by its ID | One blob of type `rustlake-table-code-v1` |
 | Outside the table | Engines and schedulers | A runner and a stateless dispatcher |
 
+The entries on one real table, with long values shortened and `inputs` unfolded from its stored text string:
+
+```json
+{
+  "snapshot summary": {
+    "operation": "overwrite",
+    "total-records": "14",
+    "table-code.sha256": "d5b4e6188c1dd46b...",
+    "table-code.version": "1.0.0",
+    "table-code.run": "5bedb70be1f1"
+  },
+  "statistics file blob": {
+    "type": "rustlake-table-code-v1",
+    "snapshot-id": 344641330652517433,
+    "compression-codec": "zstd",
+    "length": 678,
+    "properties": {
+      "version": "1.0.0", "kind": "sql", "sha256": "d5b4e6188c1dd46b...",
+      "signer": "b1a2d2ab21e05e06...", "signature": "8ad88a276bb8e968...",
+      "inputs": {"orders": 5539025228445931025, "clean_orders": 2134541803180406686},
+      "output": "daily_revenue", "run": "5bedb70be1f1"
+    }
+  },
+  "table property": {"table-code.hold": "false"}
+}
+```
+
 The format version does not change, and engines that know nothing about bundles read the table normally.
 
 The cost is small but not zero. The three-table bundle adds about 1.4 KB per table per refresh, and one with
@@ -135,6 +162,16 @@ We proposed fixes for [Sail](https://github.com/lakehq/sail/pull/3374),
 [Spark](https://github.com/apache/iceberg/pull/19609) and [PyIceberg](https://github.com/apache/iceberg-python/pull/4936). With the Sail fix, the bundle survives reading, compaction,
 expiry and statistics.
 
+## What this means for an engine
+
+With the code on the table, an engine no longer needs jobs defined in it. It opens a table much as an
+operating system opens an .exe: the program, its inputs and its checks arrive together. The engine can then be
+stopped, scaled or replaced without losing anything.
+
+Sail already has the primitives: branches, pinned reads, fast-forward and rollback. A built-in command to run a
+table's code could also replace the five commits per table with fewer. That is a suggestion, not something on
+LakeSail's roadmap.
+
 ## Why AWS is the natural home
 
 **This section is a proposal.** Each stand-in in the demo matches a service AWS already runs.
@@ -164,6 +201,28 @@ Two rules would keep this safe and open:
 1. **The table asks and the platform decides.** A table may name the access it needs. It must never choose
    its own role, and rolling back data must not bring back old permissions.
 2. **The bundle format stays open.** Only the machinery around it belongs to a cloud.
+
+On AWS, refreshes could start when data arrives instead of on a clock, and there would be no pipeline to
+register. How fast that is depends on event delays and start-up times, which have not been measured.
+
+## Fit with Iceberg's direction
+
+Iceberg began by describing data and now also describes logic:
+
+| Step in the [spec](https://iceberg.apache.org/spec/) | What it describes |
+| --- | --- |
+| Versions 1 to 3 | Tables and snapshots, then row-level changes, then richer types and row lineage |
+| View spec | Queries shared between engines |
+| [SQL function spec](https://github.com/apache/iceberg/blob/main/format/udf-spec.md), 2026 | Shared SQL logic |
+| [Materialized views](https://github.com/apache/iceberg/pull/11041), under discussion | Stored results that remember their query and inputs |
+| Version 4, in development | Constraints on a table's data, relative file locations and cheaper small commits |
+
+What is missing is the link between a version of the data and the exact program that made it, in any language.
+Version 4 would help: constraints are close to the gates in a bundle, relative locations make moving tables
+simpler, and cheaper commits suit branch-based publishing.
+
+The spec calls statistics files informational, so an engine may drop what they hold. A dependable version of
+this pattern needs an official blob type, which takes a proposal, a discussion and a vote.
 
 ## Related work
 
