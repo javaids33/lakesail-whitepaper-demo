@@ -1,0 +1,30 @@
+{
+  "title": "Moving: data, code and compute contract travel together",
+  "steps": [
+    {
+      "claim": "Three tables arrive at a site with a separate catalog and bucket",
+      "ok": true,
+      "detail": "35 files copied"
+    },
+    {
+      "claim": "Nothing at site B points back to site A",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "The code arrived intact, with a valid signature",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "Site B reproduces the result from its own copy",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "New data at site B refreshes the chain there and leaves site A alone",
+      "ok": true,
+      "detail": "iot.anomalies -> iot.ops_dashboard"
+    }
+  ]
+}

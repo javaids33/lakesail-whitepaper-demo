@@ -1,0 +1,190 @@
+{
+  "pyiceberg": {
+    "load and read": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": "1 validation error for TableResponse"
+      }
+    }
+  },
+  "sail": {
+    "compute_table_stats": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": false,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": false,
+        "error": null
+      }
+    },
+    "expire_snapshots": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      }
+    },
+    "read": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      }
+    },
+    "rewrite_data_files": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      }
+    }
+  },
+  "spark": {
+    "compute_table_stats": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": false,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": false,
+        "error": null
+      }
+    },
+    "expire_snapshots": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      }
+    },
+    "read": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      }
+    },
+    "remove_orphan_files": {
+      "footer_only": {
+        "binary_dir_survives": false,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": false,
+        "code_survives": true,
+        "error": null
+      }
+    },
+    "rewrite_data_files": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      }
+    }
+  },
+  "trino": {
+    "ANALYZE": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": false,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      }
+    },
+    "expire_snapshots": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      }
+    },
+    "optimize": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      }
+    },
+    "read": {
+      "footer_only": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": true,
+        "code_survives": true,
+        "error": null
+      }
+    },
+    "remove_orphan_files": {
+      "footer_only": {
+        "binary_dir_survives": false,
+        "code_survives": true,
+        "error": null
+      },
+      "listed": {
+        "binary_dir_survives": false,
+        "code_survives": true,
+        "error": null
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "anomaly_detector",
+  "version": "1.0.0",
+  "kind": "wasm",
+  "entrypoint": "transform.wasm",
+  "target": "iot.anomalies",
+  "inputs": {"readings": "iot.sensor_readings"},
+  "gates": [
+    {"check": "unique", "column": "reading_id"},
+    {"check": "not_null", "column": "z_score"}
+  ]
+}

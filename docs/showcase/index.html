@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Executable Iceberg tables</title>
+<meta name="claude:search" content="An explainer and product plan for Iceberg tables that carry the code that built them. An interactive drawing lets the reader release versions and roll back, and shows data and code moving together. Below it are two products, measured engine results, competitors and upstream changes. Black, white and concrete grey with one yellow element.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#111,#f4f4f0);--mid:light-dark(#55554f,#b4b4ac);--plane:light-dark(#e4e4e0,#2b2b29);--line:light-dark(#111,#8a8a84);--hot:#ffe600}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,60px) max(5vw,16px)}.in{max-width:1180px;margin:auto}.plane{background:var(--plane)}
+h1,h2,h3{font-weight:500;line-height:1.1;margin:0;text-wrap:balance}h1{font-size:clamp(32px,5vw,50px);max-width:18ch}h2{font-size:clamp(25px,3.2vw,34px);margin-bottom:22px;max-width:26ch}h3{font-size:20px;margin-bottom:8px}
+p{margin:0 0 12px;max-width:66ch}.lead{font-size:18px;margin-top:14px}.mid{color:var(--mid)}a{color:inherit}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,56px)}
+.draw{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:30px 0 18px}
+.snap{border:1.5px solid var(--line);padding:0;background:var(--bg);opacity:.38;transition:opacity .2s}
+.snap.there{opacity:1}.snap.now{outline:5px solid var(--hot);outline-offset:0}
+.snap>div{padding:14px 16px}.snap>div+div{border-top:1.5px solid var(--line)}.snap b{display:block;font-size:clamp(18px,2.4vw,26px);font-weight:500;line-height:1.2;overflow-wrap:anywhere}
+.snap small{font-size:14px;color:var(--mid)}pre{margin:6px 0 0;font:13px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center}button{font:500 16px/1 inherit;font-family:inherit;min-height:44px;padding:0 18px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button:disabled{opacity:.35;cursor:default}button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}#say{flex:1 1 260px;min-height:48px;margin:0}
+ol,ul{margin:0;padding-left:1.2em}li{margin-bottom:7px;max-width:62ch}
+table{width:100%;border-collapse:collapse}th,td{text-align:start;vertical-align:top;padding:11px 14px 11px 0;border-top:1px solid var(--line)}th{font-weight:500;border-top:0}td.bad{font-weight:700}
+.scroll{overflow-x:auto}code{font:14px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+@media(max-width:700px){.two{grid-template-columns:minmax(0,1fr)}.draw{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-top:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0 3px 8em}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mid)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+
+<section class="band"><div class="in">
+<h1>Iceberg tables that carry their own code</h1>
+<p class="lead">Each snapshot holds the rows and the program that made them. Roll back one and you roll back both. Try it with the numbers from the demo run.</p>
+<div class="draw" id="draw"></div>
+<div class="ctl"><button id="go">Release 1.1.0</button><button id="back" disabled>Roll back</button><button id="reset">Start again</button><p id="say" role="status"></p></div>
+</div></section>
+
+<section class="band plane"><div class="in"><h2>Two products share one format</h2><div class="two">
+<div><h3>Table code on LakeSail</h3><p>For teams that already run Spark or Sail jobs. Works on stock Sail 0.8.0.</p>
+<ol><li>Pin each input to its current snapshot.</li><li>Sail writes the result to a branch.</li><li>Attach the signed code to that snapshot.</li><li>Check the quality gates on the branch.</li><li>Fast-forward <code>main</code>.</li></ol>
+<p class="mid">10 of 10 checks pass, including rebuilding an old snapshot row for row after its input changed.</p></div>
+<div><h3>Table-side runtime</h3><p>For whoever operates the storage. It knows the catalog address and which signing keys to trust, and nothing else.</p>
+<ol><li>Find tables that carry code.</li><li>Notice that an input moved.</li><li>Run the code in a WASM sandbox.</li><li>Commit rows and code in one step.</li></ol>
+<p class="mid">7 of 7 checks pass. Three tables copied to a second site, with its own catalog and bucket, then refreshed themselves there (5 of 5).</p></div>
+</div></div></section>
+
+<section class="band"><div class="in"><h2>Most engines keep the code, but computing statistics erases it</h2>
+<p>Code sits in the statistics file that Iceberg metadata already references, so no spec change was needed. A fresh table was tested for each result.</p>
+<table class="stack"><thead><tr><th>Engine</th><th>Keeps the code</th><th>Problem found</th></tr></thead><tbody>
+<tr><td>Spark 4.1, Iceberg 1.12</td><td>Read, compact, expire, orphan cleanup</td><td class="bad">compute_table_stats erases it</td></tr>
+<tr><td>Sail 0.8.0</td><td>Read, compact, expire</td><td class="bad">compute_table_stats erases it</td></tr>
+<tr><td>Trino 484</td><td>Read, optimize, expire, orphan cleanup</td><td class="bad">ANALYZE erases it unless metadata lists the code</td></tr>
+<tr><td>PyIceberg 0.12</td><td>Read</td><td class="bad">Cannot open the table if metadata lists the code</td></tr>
+</tbody></table>
+<p class="mid" style="margin-top:16px">The original whitepaper kept code in a separate <code>binary/</code> folder. Orphan cleanup deleted that folder in both Spark and Trino.</p>
+</div></section>
+
+<section class="band plane"><div class="in"><h2>Others have parts of this, mostly for SQL</h2>
+<table class="stack"><thead><tr><th>Who</th><th>Has</th><th>Lacks</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/apache/iceberg/pull/11041">Iceberg materialized view spec</a></td><td>SQL definition and input snapshots per refresh. Still a proposal</td><td>Other languages, and rollback of code with data</td></tr>
+<tr><td><a href="https://aws.amazon.com/about-aws/whats-new/2026/10/system-managed-iceberg-materialized-views/">AWS views on S3 Tables</a></td><td>Managed refresh stored as Iceberg</td><td>Other languages, and use outside AWS</td></tr>
+<tr><td><a href="https://docs.bauplanlabs.com/concepts/git-for-data">Bauplan</a></td><td>Code, data and environment versioned together</td><td>An open format. Versions live in its platform</td></tr>
+</tbody></table></div></section>
+
+<section class="band"><div class="in two"><div><h2>What goes upstream</h2><ul>
+<li><b>Iceberg:</b> keep existing blobs when computing statistics. Today, computing one column's statistics also discards another's.</li>
+<li><b>PyIceberg:</b> open tables that list an unknown blob type.</li>
+<li><b>Sail:</b> the same statistics fix as Iceberg.</li>
+<li><b>Later, a standard blob type for code.</b> This needs an Iceberg proposal, a mailing-list discussion and a vote, so it cannot start as a pull request.</li></ul></div>
+<div><h2>What is not ready</h2><ul>
+<li>The runtime is one process that holds its inputs in memory.</li>
+<li>Signing works, but key management is not built.</li>
+<li>AWS already sells managed SQL refresh. On-premises storage vendors are the better first customer.</li>
+<li>“Glacier” is an Amazon product name, so the project needs a different one.</li></ul></div></div></section>
+
+<script>{
+const V=[{v:'1.0.0',r:'22,254,442.77',q:"WHERE status <> 'cancelled'",n:'Correct'},{v:'1.1.0',r:'25,258,566.79',q:'(filter lost)',n:'Overstated, but every gate passes'},{v:'1.2.0',r:'NULL',q:"WHEN status = 'refunded'",n:'Breaks the not_null gate'}];
+const $=i=>document.getElementById(i);let now=0,seen=1;
+const draw=m=>{$('draw').innerHTML=V.map((s,i)=>`<div class="snap${i<seen?' there':''}${i===now?' now':''}"><div><small>Rows: total revenue</small><b>${s.r}</b><small>${s.n}</small></div><div><small>Code</small><b>${s.v}</b><pre>${s.q.replace(/</g,'&lt;')}</pre></div></div>`).join('');
+$('go').textContent=seen<2?'Release 1.1.0':'Release 1.2.0';$('go').disabled=seen>2||now===1;$('back').disabled=now!==1;$('say').textContent=m};
+$('go').onclick=()=>{if(seen<2){now=1;seen=2;draw('1.1.0 is live. It passed every gate, and revenue is wrong.')}else{seen=3;draw('1.2.0 was stopped on its branch. Main still shows 1.0.0.')}};
+$('back').onclick=()=>{now=0;draw('One metadata commit. Rows and code are both 1.0.0 again, and no job ran.')};
+$('reset').onclick=()=>{now=0;seen=1;draw('1.0.0 is live. Yellow marks what main points to.')};
+draw('1.0.0 is live. Yellow marks what main points to.');
+}</script></body></html>

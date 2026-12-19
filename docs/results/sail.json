@@ -1,0 +1,55 @@
+{
+  "title": "Product 1: table code on LakeSail",
+  "steps": [
+    {
+      "claim": "Sail builds the table and the snapshot carries its code",
+      "ok": true,
+      "detail": "prepare 363 ms, sail_write 140 ms, attach_code 52 ms, gates 54 ms, publish 73 ms"
+    },
+    {
+      "claim": "The code hash is in the same Sail commit as the data",
+      "ok": true,
+      "detail": "e71617df53feb40f"
+    },
+    {
+      "claim": "A bad release passes every gate and reaches main",
+      "ok": true,
+      "detail": "revenue 22,254,442.77 -> 25,258,566.79"
+    },
+    {
+      "claim": "One rollback restores the data and the code together",
+      "ok": true,
+      "detail": "1 metadata commit, 37 ms, no job re-run"
+    },
+    {
+      "claim": "The bad release is still there to inspect",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "A release that breaks a gate never reaches main",
+      "ok": true,
+      "detail": "not_null(revenue)"
+    },
+    {
+      "claim": "After the input changed, the old snapshot still reproduces row for row",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "So does the bad one, which is what an audit needs",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "The code survives compaction and expiry of the snapshot that first held it",
+      "ok": true,
+      "detail": "1 snapshot left, and it is not the original"
+    },
+    {
+      "claim": "A manual write outside the code is detected",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

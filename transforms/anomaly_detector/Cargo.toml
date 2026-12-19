@@ -1,0 +1,17 @@
+[package]
+name = "anomaly_detector"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+arrow-array = { version = "57", default-features = false }
+arrow-ipc = { version = "57", default-features = false }
+arrow-schema = { version = "57", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

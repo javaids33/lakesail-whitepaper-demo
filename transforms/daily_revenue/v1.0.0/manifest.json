@@ -1,0 +1,13 @@
+{
+  "name": "daily_revenue",
+  "version": "1.0.0",
+  "kind": "sql",
+  "entrypoint": "transform.sql",
+  "target": "shop.daily_revenue",
+  "inputs": {"orders": "shop.orders"},
+  "gates": [
+    {"check": "min_rows", "value": 1},
+    {"check": "unique", "column": "day"},
+    {"check": "not_null", "column": "revenue"}
+  ]
+}

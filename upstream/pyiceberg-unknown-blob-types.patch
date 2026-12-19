@@ -1,0 +1,59 @@
+From 6e28ccb3e4892dbe091f73e79a00d1bcac00e514 Mon Sep 17 00:00:00 2001
+From: Syed Javaid <s.java458@gmail.com>
+Date: Sat, 19 Dec 2026 15:04:29 -0500
+Subject: [PATCH] Accept unknown blob types in statistics metadata
+
+BlobMetadata.type only allowed two values, so a table whose metadata listed any
+other Puffin blob type could not be loaded. Other engines ignore types they do
+not know, and new types are being added to the Puffin spec.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ pyiceberg/table/statistics.py  | 4 ++--
+ tests/table/test_statistics.py | 8 ++++++++
+ 2 files changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/pyiceberg/table/statistics.py b/pyiceberg/table/statistics.py
+index 59467f6..f1aafea 100644
+--- a/pyiceberg/table/statistics.py
++++ b/pyiceberg/table/statistics.py
+@@ -14,7 +14,7 @@
+ # KIND, either express or implied.  See the License for the
+ # specific language governing permissions and limitations
+ # under the License.
+-from typing import Literal, TypeVar
++from typing import TypeVar
+ 
+ from pydantic import Field
+ 
+@@ -22,7 +22,7 @@ from pyiceberg.typedef import IcebergBaseModel
+ 
+ 
+ class BlobMetadata(IcebergBaseModel):
+-    type: Literal["apache-datasketches-theta-v1", "deletion-vector-v1"]
++    type: str
+     snapshot_id: int = Field(alias="snapshot-id")
+     sequence_number: int = Field(alias="sequence-number")
+     fields: list[int]
+diff --git a/tests/table/test_statistics.py b/tests/table/test_statistics.py
+index 4161c44..7d7d4ce 100644
+--- a/tests/table/test_statistics.py
++++ b/tests/table/test_statistics.py
+@@ -73,6 +73,14 @@ def _partition_statistics_file(snapshot_id: int, statistics_path: str) -> Partit
+     return PartitionStatisticsFile(snapshot_id=snapshot_id, statistics_path=statistics_path, file_size_in_bytes=124)
+ 
+ 
++def test_statistics_file_with_unknown_blob_type() -> None:
++    statistics_file_json = """{"snapshot-id":123,"statistics-path":"s3://bucket/statistics.puffin","file-size-in-bytes":345,"file-footer-size-in-bytes":456,"blob-metadata":[{"type":"engine-specific-v1","snapshot-id":567,"sequence-number":22,"fields":[]}]}"""
++    statistics_file = StatisticsFile.model_validate_json(statistics_file_json)
++
++    assert statistics_file.blob_metadata[0].type == "engine-specific-v1"
++    assert statistics_file.model_dump_json() == statistics_file_json
++
++
+ def test_update_partition_statistics(catalog: Catalog) -> None:
+     table, snapshot_id_1, snapshot_id_2 = _create_table_with_two_snapshots(catalog)
+     stats_1 = _partition_statistics_file(snapshot_id_1, "s3://bucket/partition-stats-1.parquet")
+-- 
+2.54.0 (Apple Git-157)
+

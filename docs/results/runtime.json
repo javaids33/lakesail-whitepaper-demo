@@ -1,0 +1,40 @@
+{
+  "title": "Product 2: the table-side runtime",
+  "steps": [
+    {
+      "claim": "A Rust transform compiled to WASM builds the table in a sandbox",
+      "ok": true,
+      "detail": "475 rows, 872 KiB, compute 796 ms, commit 77 ms"
+    },
+    {
+      "claim": "Rows and code land in one catalog commit",
+      "ok": true,
+      "detail": "create + 1 commit"
+    },
+    {
+      "claim": "Nothing runs while the inputs are unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "New data refreshes the whole chain, using only code found on the tables",
+      "ok": true,
+      "detail": "iot.anomalies -> iot.ops_dashboard"
+    },
+    {
+      "claim": "The result reproduces row for row",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "Code signed by an unknown key is refused",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "An endless loop is cut off and the old data stays",
+      "ok": true,
+      "detail": "9.0 s"
+    }
+  ]
+}

@@ -1,0 +1,123 @@
+# Executable tables demo stack. Host ports are offset so it can run next to
+# the rake (9000/9001) and starburst-demo (8080/8181) stacks.
+#   core:     minio, iceberg-rest, sail
+#   profiles: trino (interop proof), spark (interop proof), runtime (product 2)
+name: exectable
+x-s3: &s3
+  AWS_ACCESS_KEY_ID: admin
+  AWS_SECRET_ACCESS_KEY: password
+  AWS_REGION: us-east-1
+x-catalog: &catalog
+  <<: *s3
+  EXT_CATALOG_URI: http://iceberg-rest:8181
+  EXT_S3_ENDPOINT: http://minio:9000
+  EXT_SAIL_REMOTE: sc://sail:50051
+
+x-app: &app
+  build: { context: .., dockerfile: deploy/Dockerfile }
+
+services:
+  # MinIO no longer publishes to Docker Hub or Quay; Chainguard's build is public.
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    command: ["server", "/data"]
+    environment: { MINIO_ROOT_USER: admin, MINIO_ROOT_PASSWORD: password }
+    ports: ["127.0.0.1:19000:9000"]
+    volumes: [minio-data:/data]
+
+  minio-init:
+    <<: *app
+    depends_on: { minio: { condition: service_started } }
+    environment: *catalog
+    command: ["python", "-m", "exectable.init"]
+
+  iceberg-rest:
+    image: apache/iceberg-rest-fixture:1.10.1
+    user: root
+    depends_on: { minio-init: { condition: service_completed_successfully } }
+    environment:
+      <<: *s3
+      CATALOG_URI: jdbc:sqlite:file:/catalog/catalog.db
+      CATALOG_JDBC_USER: user
+      CATALOG_JDBC_PASSWORD: password
+      CATALOG_WAREHOUSE: s3://warehouse/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+    volumes: [catalog:/catalog]
+    ports: ["127.0.0.1:18181:8181"]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8181' || exit 1"]
+      interval: 2s
+      retries: 40
+
+  # A second, independent site: its own catalog and its own bucket.
+  iceberg-rest-b:
+    image: apache/iceberg-rest-fixture:1.10.1
+    user: root
+    depends_on: { minio-init: { condition: service_completed_successfully } }
+    environment:
+      <<: *s3
+      CATALOG_URI: jdbc:sqlite:file:/catalog/catalog.db
+      CATALOG_JDBC_USER: user
+      CATALOG_JDBC_PASSWORD: password
+      CATALOG_WAREHOUSE: s3://othersite/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+    volumes: [catalog-b:/catalog]
+    ports: ["127.0.0.1:18182:8181"]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8181' || exit 1"]
+      interval: 2s
+      retries: 40
+
+  sail:
+    <<: *app
+    command: ["sail", "spark", "server", "--ip", "0.0.0.0", "--port", "50051"]
+    depends_on: { iceberg-rest: { condition: service_healthy } }
+    environment:
+      <<: *s3
+      AWS_ENDPOINT: http://minio:9000
+      AWS_ALLOW_HTTP: "true"
+      AWS_VIRTUAL_HOSTED_STYLE_REQUEST: "false"
+      SAIL_CATALOG__LIST: '[{type="iceberg-rest", name="lake", uri="http://iceberg-rest:8181"}]'
+      SAIL_CATALOG__DEFAULT_CATALOG: lake
+    ports: ["127.0.0.1:15051:50051"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 50051), 2)"]
+      interval: 2s
+      retries: 40
+
+  trino:
+    profiles: [trino, interop]
+    image: trinodb/trino:484
+    depends_on: { iceberg-rest: { condition: service_healthy } }
+    environment: { JAVA_TOOL_OPTIONS: "-Xmx1500m" }
+    volumes: ["./trino/catalog:/etc/trino/catalog:ro"]
+    healthcheck: { test: ["CMD", "/usr/lib/trino/bin/health-check"], interval: 3s, retries: 60 }
+
+  # Runs both proofs, then exits:  docker compose --profile demo run --rm demo
+  demo:
+    profiles: [demo]
+    <<: *app
+    depends_on: { sail: { condition: service_healthy }, iceberg-rest-b: { condition: service_healthy } }
+    environment: { <<: *catalog, EXT_CATALOG_B_URI: "http://iceberg-rest-b:8181" }
+    volumes: ["../transforms:/app/transforms:ro", "../docs/results:/app/docs/results"]
+    command: ["python", "-W", "ignore", "-m", "exectable.demo"]
+
+  # Product 2 as a service. Set TRUSTED_KEY to the public key that signs your releases.
+  runtime:
+    profiles: [runtime]
+    <<: *app
+    depends_on: { iceberg-rest: { condition: service_healthy } }
+    environment: *catalog
+    command: ["python", "-m", "exectable.runtime", "--trust", "${TRUSTED_KEY:-}"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+
+volumes:
+  minio-data:
+  catalog:
+  catalog-b:

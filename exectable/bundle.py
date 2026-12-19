@@ -1,0 +1,127 @@
+"""A code bundle: the transform that produces a table, packed to travel with it.
+
+A bundle is a deterministic tar of a manifest plus source and artifacts. Its identity
+is the SHA-256 of that tar, so the same inputs always give the same version hash. It is
+signed, because a runtime that executes code found in a bucket must know who wrote it.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import tarfile
+from dataclasses import dataclass
+from functools import cached_property
+from pathlib import Path
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+MANIFEST = "manifest.json"
+KINDS = ("sql", "wasm")
+
+
+class UntrustedBundle(Exception):
+    """The bundle is unsigned, tampered with, or signed by a key we do not trust."""
+
+
+@dataclass(frozen=True)
+class Bundle:
+    files: dict[str, bytes]
+
+    @cached_property
+    def manifest(self) -> dict:
+        return json.loads(self.files[MANIFEST])
+
+    @property
+    def version(self) -> str:
+        return self.manifest["version"]
+
+    @property
+    def kind(self) -> str:
+        return self.manifest["kind"]
+
+    @property
+    def inputs(self) -> dict[str, str]:
+        """Alias used by the code -> table identifier."""
+        return self.manifest.get("inputs", {})
+
+    @property
+    def gates(self) -> list[dict]:
+        return self.manifest.get("gates", [])
+
+    @property
+    def entrypoint(self) -> bytes:
+        return self.files[self.manifest["entrypoint"]]
+
+    @cached_property
+    def packed(self) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            for name in sorted(self.files):
+                info = tarfile.TarInfo(name)
+                info.size = len(self.files[name])
+                info.mode = 0o644
+                tar.addfile(info, io.BytesIO(self.files[name]))
+        return buf.getvalue()
+
+    @cached_property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.packed).hexdigest()
+
+    @classmethod
+    def from_dir(cls, path: str | Path) -> "Bundle":
+        root = Path(path)
+        files = {
+            str(p.relative_to(root)): p.read_bytes()
+            for p in sorted(root.rglob("*"))
+            if p.is_file() and "target" not in p.relative_to(root).parts
+        }
+        bundle = cls(files)
+        if bundle.kind not in KINDS:
+            raise ValueError(f"unknown bundle kind {bundle.kind!r}")
+        if bundle.manifest["entrypoint"] not in files:
+            raise ValueError(f"missing entrypoint {bundle.manifest['entrypoint']!r}")
+        return bundle
+
+    @classmethod
+    def unpack(cls, data: bytes) -> "Bundle":
+        files = {}
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            for member in tar:
+                if member.isfile():  # read in memory only: nothing is extracted to disk
+                    files[member.name] = tar.extractfile(member).read()
+        return cls(files)
+
+
+def public_id(key: Ed25519PublicKey) -> str:
+    return key.public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+
+
+def sign(bundle: Bundle, key: Ed25519PrivateKey) -> dict[str, str]:
+    """Blob properties that identify and authenticate a bundle."""
+    return {
+        "sha256": bundle.sha256,
+        "version": bundle.version,
+        "kind": bundle.kind,
+        "signer": public_id(key.public_key()),
+        "signature": key.sign(bytes.fromhex(bundle.sha256)).hex(),
+    }
+
+
+def verify(payload: bytes, properties: dict[str, str], trusted: set[str]) -> Bundle:
+    """Unpack a bundle only after checking its hash, signer and signature."""
+    digest = hashlib.sha256(payload).hexdigest()
+    if digest != properties.get("sha256"):
+        raise UntrustedBundle("bundle bytes do not match the recorded SHA-256")
+    signer = properties.get("signer", "")
+    if signer not in trusted:
+        raise UntrustedBundle(f"signer {signer[:12] or 'none'} is not trusted")
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(signer)).verify(
+            bytes.fromhex(properties.get("signature", "")), bytes.fromhex(digest)
+        )
+    except InvalidSignature as exc:
+        raise UntrustedBundle("bad signature") from exc
+    return Bundle.unpack(payload)

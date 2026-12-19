@@ -1,0 +1,9 @@
+{
+  "name": "ops_dashboard",
+  "version": "1.0.0",
+  "kind": "wasm",
+  "entrypoint": "transform.wasm",
+  "target": "iot.ops_dashboard",
+  "inputs": {"anomalies": "iot.anomalies"},
+  "gates": [{"check": "unique", "column": "sensor"}]
+}
