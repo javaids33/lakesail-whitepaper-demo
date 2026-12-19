@@ -22,6 +22,9 @@ CREATED_BY = "exectable 0.1"
 SUMMARY_SHA = "table-code.sha256"
 SUMMARY_VERSION = "table-code.version"
 SUMMARY_INPUTS = "table-code.inputs"
+SUMMARY_RUN = "table-code.run"
+# Table property. While it is "true", nothing refreshes the table automatically.
+HOLD = "table-code.hold"
 
 
 class NoCode(Exception):

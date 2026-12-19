@@ -35,7 +35,8 @@ def execute(wasm: bytes, inputs: dict[str, pa.Table], fuel: int = FUEL) -> pa.Ta
         in_dir, out, err = Path(tmp, "in"), Path(tmp, "stdout"), Path(tmp, "stderr")
         in_dir.mkdir()
         for alias, table in inputs.items():
-            with ipc.new_stream(str(in_dir / f"{alias}.arrow"), table.schema) as writer:
+            path = str(in_dir / f"{alias}.arrow")
+            with pa.OSFile(path, "wb") as file, ipc.new_stream(file, table.schema) as writer:
                 writer.write_table(table)
 
         wasi = wasmtime.WasiConfig()  # no environment, arguments, network or host files
@@ -56,6 +57,8 @@ def execute(wasm: bytes, inputs: dict[str, pa.Table], fuel: int = FUEL) -> pa.Ta
                 raise TransformFailed(f"exit code {exc.code}: {_tail(err)}") from exc
         except (wasmtime.Trap, wasmtime.WasmtimeError) as exc:
             raise TransformFailed(f"{str(exc).strip().splitlines()[-1]} {_tail(err)}") from exc
+        finally:
+            store.close()  # Windows cannot delete the folder while the store holds its files
         with ipc.open_stream(out.read_bytes()) as reader:
             return reader.read_all()
 

@@ -4,8 +4,8 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pyiceberg.table.puffin import PuffinFile
 
-from exectable import puffin, sail, sandbox
-from exectable.bundle import Bundle, UntrustedBundle, public_id, sign, verify
+from exectable import product, puffin, sail, sandbox
+from exectable.bundle import Bundle, UntrustedBundle, from_job, public_id, sign, to_job, verify
 from exectable.demo import TRANSFORMS
 
 KEY = Ed25519PrivateKey.generate()
@@ -109,3 +109,26 @@ def test_sandbox_cannot_write_its_input_or_see_the_host():
         wat = template % (name, len(name), flags, rights)
         with pytest.raises(sandbox.TransformFailed, match="exit code"):
             sandbox.execute(wat.encode(), {})
+
+
+def test_malformed_signature_is_untrusted_not_a_crash(revenue):
+    for signature in ("zz", "", "00"):
+        with pytest.raises(UntrustedBundle, match="bad signature"):
+            verify(revenue.packed, {**sign(revenue, KEY), "signature": signature}, TRUSTED)
+
+
+def test_job_file_round_trip_and_garbage(revenue):
+    payload, signed = from_job(to_job(revenue, sign(revenue, KEY)))
+    assert verify(payload, signed, TRUSTED) == revenue
+    for data in (b"", b"[]", b"{}", b'{"properties": 1, "payload": ""}', b'{"properties": {}, "payload": "*"}'):
+        with pytest.raises(UntrustedBundle, match="not a job file"):
+            from_job(data)
+
+
+def test_one_bundle_can_build_many_tables(revenue):
+    mart = Bundle.from_dir(TRANSFORMS / "shop_mart" / "v1.0.0")
+    assert mart.targets == ["mart.clean_orders", "mart.daily_revenue", "mart.order_sizes"]
+    assert revenue.targets == ["shop.daily_revenue"]
+    query = sail.bind(mart.files["daily_revenue.sql"].decode(), product.names(mart),
+                      {"orders": 1, "clean_orders": 2})
+    assert "FROM mart.clean_orders VERSION AS OF 2" in query

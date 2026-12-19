@@ -3,6 +3,9 @@
 An Iceberg table that carries the code that built it. Roll back the table and the code rolls back
 with it. Copy the table somewhere else and it can rebuild itself there.
 
+*The long-term idea, not built:* the table carries its code, its contract and the access it needs, and the
+platform decides what to allow. See [the plan](docs/PLAN.md#where-this-could-go-contracts-first).
+
 This repo turns the [rake](https://github.com/javaids33/rake) whitepaper idea ("Glaciers") into two
 working products. Both run on unmodified Iceberg, Sail 0.8.0 and an S3-compatible store.
 
@@ -24,6 +27,26 @@ docker compose -f deploy/compose.yaml --profile demo run --build --rm demo
 
 It makes 17 checks and stops at the first failure. Results are saved in [`docs/results`](docs/results).
 
+To click through product 1 on a live Sail server instead, start this and open http://127.0.0.1:18090.
+It shows each snapshot, the code on it and the SQL that Sail received.
+
+```bash
+docker compose -f deploy/compose.yaml --profile live up -d --build live
+```
+
+To drop a signed job into S3 and watch Sail build three tables from it, start this and open
+http://127.0.0.1:18091. The page compares five separate records of each run.
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/trigger.yaml --profile triggered up -d --build triggered
+```
+
+The same flow as an automatic proof with 38 checks:
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2e
+```
+
 ## What is proven
 
 **Product 1**
@@ -32,6 +55,15 @@ It makes 17 checks and stops at the first failure. Results are saved in [`docs/r
 - A release that breaks a gate never reaches `main`.
 - An old snapshot still reproduces row for row after its input table has changed.
 - The code survives compaction and snapshot expiry. A manual write that bypasses the code is detected.
+
+**Started by S3, one bundle for three tables**
+- A signed file lands in a bucket, and the storage event starts a run on Sail. All three tables are built
+  and checked before any is published.
+- With that file deleted, a commit to the input table starts the next run from the code on the tables.
+- S3's audit log, the dispatcher's log, Sail's job history, the catalog and the code in the table files
+  agree on every run. Changing any one of five entries makes the comparison fail.
+- Unsigned, repeated, broken and misplaced jobs change nothing.
+- One call rolls back all three tables, and new data does not undo that until you release them.
 
 **Product 2**
 - New input data refreshes a two-step chain using only code found on the tables.
@@ -105,14 +137,18 @@ sandbox has no network today, so this also needs a controlled way to open connec
 
 - **`compute_table_stats` erases the code** in Spark (Iceberg 1.12) and Sail 0.8.0, and so does
   Trino's `ANALYZE` unless table metadata lists the blob. Listing it makes the table unreadable in
-  PyIceberg 0.12. Fixes are in [`upstream`](upstream) (the Sail one is unfinished); until they ship, a stripped table is reported
+  PyIceberg 0.12. Fixes are in [`upstream`](upstream). Until they ship, a stripped table is reported
   as missing its code rather than run.
 - The runtime is a single process that holds inputs in memory. It is a proof, not a service to deploy.
+- Several tables are published one commit at a time, so a reader can briefly see a mix.
+- An old result can only be rebuilt while its input snapshots still exist.
 - The demo creates a throwaway signing key on each run. Real key management is not built.
 
 ## More
 
+- [The paper](docs/article/paper.md) and [a shorter article](docs/article/substack.md)
 - [Pick up the work here: status, plan and next steps](HANDOFF.md)
+- [The pattern: name, diagrams and how it compares to Databricks Asset Bundles](docs/PATTERN.md)
 - [Review of the original rake implementation](docs/REVIEW.md)
 - [Product plan, competitors and upstream strategy](docs/PLAN.md)
 - [Which engines keep the code, measured](docs/INTEROP.md)

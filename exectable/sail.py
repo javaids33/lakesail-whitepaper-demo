@@ -22,13 +22,17 @@ PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 
 
 def render(bundle: Bundle, pins: dict[str, int]) -> str:
-    """Bind `{{alias}}` to a pinned snapshot of the matching input table."""
+    return bind(bundle.entrypoint.decode(), bundle.inputs, pins)
 
-    def bind(match: re.Match) -> str:
+
+def bind(query: str, tables: dict[str, str], pins: dict[str, int]) -> str:
+    """Bind `{{alias}}` to a pinned snapshot of the matching table."""
+
+    def pinned(match: re.Match) -> str:
         alias = match.group(1)
-        return f"{bundle.inputs[alias]} VERSION AS OF {int(pins[alias])}"
+        return f"{tables[alias]} VERSION AS OF {int(pins[alias])}"
 
-    query = PLACEHOLDER.sub(bind, bundle.entrypoint.decode())
+    query = PLACEHOLDER.sub(pinned, query)
     # As a subquery only a SELECT parses, so a bundle cannot smuggle in DDL or DML.
     return f"SELECT * FROM (\n{query}\n) AS transform"
 
@@ -42,7 +46,7 @@ def run(spark, catalog: Catalog, bundle: Bundle, signed: dict[str, str]) -> RunR
 
     pins = pin_inputs(catalog, bundle)
     df = spark.sql(render(bundle, pins))
-    _ensure_table(spark, catalog, target, df)
+    ensure_table(spark, catalog, target, df)
     branch = f"run_{uuid.uuid4().hex[:8]}"
     spark.sql(f"ALTER TABLE {target} CREATE BRANCH {branch}").collect()
     clock.lap("prepare")
@@ -83,6 +87,10 @@ def reproduces(spark, catalog: Catalog, target: str, snapshot_id: int, trusted: 
     """Re-run a snapshot's own code on its own pinned inputs and compare every row."""
     code = tc.find(catalog.load_table(target), snapshot_id)
     query = render(code.verified(trusted), read_pins(code.properties))
+    return same_rows(spark, query, target, snapshot_id)
+
+
+def same_rows(spark, query: str, target: str, snapshot_id: int) -> bool:
     stored = f"SELECT * FROM {target} VERSION AS OF {int(snapshot_id)}"
     diff = spark.sql(
         f"SELECT COUNT(*) AS n FROM ("
@@ -128,7 +136,7 @@ def maintain(spark, catalog: Catalog, target: str, keep: int) -> None:
     ).collect()
 
 
-def _ensure_table(spark, catalog: Catalog, target: str, df) -> None:
+def ensure_table(spark, catalog: Catalog, target: str, df) -> None:
     try:
         catalog.load_table(target)
     except NoSuchTableError:

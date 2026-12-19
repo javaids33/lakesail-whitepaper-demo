@@ -1,5 +1,5 @@
 diff --git a/crates/sail-iceberg/src/io/puffin.rs b/crates/sail-iceberg/src/io/puffin.rs
-index 514ab38..1fd9258 100644
+index 514ab38f..1fd92580 100644
 --- a/crates/sail-iceberg/src/io/puffin.rs
 +++ b/crates/sail-iceberg/src/io/puffin.rs
 @@ -20,3 +20,74 @@ pub(crate) fn append_puffin_footer(
@@ -78,7 +78,7 @@ index 514ab38..1fd9258 100644
 +    }
 +}
 diff --git a/crates/sail-iceberg/src/procedure/stats.rs b/crates/sail-iceberg/src/procedure/stats.rs
-index 597ca96..4876ded 100644
+index 597ca967..4876dedb 100644
 --- a/crates/sail-iceberg/src/procedure/stats.rs
 +++ b/crates/sail-iceberg/src/procedure/stats.rs
 @@ -158,6 +158,7 @@ impl ComputeStats {
@@ -90,7 +90,7 @@ index 597ca96..4876ded 100644
                      metadata,
                      snapshot,
 diff --git a/crates/sail-iceberg/src/procedure/stats/table.rs b/crates/sail-iceberg/src/procedure/stats/table.rs
-index 3058ec8..0620ffa 100644
+index 3058ec81..86263857 100644
 --- a/crates/sail-iceberg/src/procedure/stats/table.rs
 +++ b/crates/sail-iceberg/src/procedure/stats/table.rs
 @@ -7,11 +7,13 @@ use datafusion::common::{DataFusionError, Result, plan_datafusion_err, plan_err}
@@ -116,7 +116,7 @@ index 3058ec8..0620ffa 100644
      url: &Url,
      metadata: &TableMetadata,
      snapshot: &Snapshot,
-@@ -174,6 +177,29 @@ pub(super) async fn compute(
+@@ -174,6 +177,33 @@ pub(super) async fn compute(
          descriptors.push(descriptor);
          blob_metadata.push(blob);
      }
@@ -126,28 +126,32 @@ index 3058ec8..0620ffa 100644
 +        .iter()
 +        .find(|file| file.snapshot_id == snapshot.snapshot_id())
 +    {
++        let same =
++            |a: &BlobMetadata, b: &BlobMetadata| a.r#type == b.r#type && a.fields == b.fields;
++        let computed = blob_metadata.len();
 +        let (storage, object) = store.resolve(&existing.statistics_path)?;
 +        let content = storage.get(&object).await?.bytes().await?;
 +        for (mut descriptor, payload) in read_puffin_blobs(&content)? {
 +            let blob: BlobMetadata = serde_json::from_value(descriptor.clone())
 +                .map_err(|e| DataFusionError::External(Box::new(e)))?;
-+            if blob_metadata
-+                .iter()
-+                .any(|new| new.r#type == blob.r#type && new.fields == blob.fields)
-+            {
++            if blob_metadata[..computed].iter().any(|new| same(new, &blob)) {
 +                continue;
 +            }
 +            descriptor["offset"] = bytes.len().into();
 +            bytes.extend_from_slice(&payload);
 +            descriptors.push(descriptor);
-+            blob_metadata.push(blob);
++            // Some readers reject blob types they do not know, so a blob that its writer left out
++            // of the table metadata stays out.
++            if existing.blob_metadata.iter().any(|old| same(old, &blob)) {
++                blob_metadata.push(blob);
++            }
 +        }
 +    }
      let footer = append_puffin_footer(&mut bytes, descriptors)?;
      Ok((
          StatisticsFile {
 diff --git a/python/pysail/tests/_dev/spark/iceberg/test_iceberg_stats.py b/python/pysail/tests/_dev/spark/iceberg/test_iceberg_stats.py
-index 316a632..2ee408d 100644
+index 316a6328..f2a718d3 100644
 --- a/python/pysail/tests/_dev/spark/iceberg/test_iceberg_stats.py
 +++ b/python/pysail/tests/_dev/spark/iceberg/test_iceberg_stats.py
 @@ -68,7 +68,8 @@ def test_table_stats_snapshot_schema_and_sketches(spark, tmp_path):
@@ -160,3 +164,57 @@ index 316a632..2ee408d 100644
          assert _blobs(files[latest])[1][0] == 5
          for args, error in [
              ("snapshot_id => -42", "Snapshot not found"),
+@@ -85,6 +86,53 @@ def test_table_stats_snapshot_schema_and_sketches(spark, tmp_path):
+         spark.sql(f"DROP TABLE IF EXISTS {name}")
+ 
+ 
++def test_table_stats_keeps_blobs_of_other_writers(spark, tmp_path):
++    name = "ndv_stats_foreign_blobs"
++    path = tmp_path / name
++    spark.sql(f"""CREATE TABLE {name} (id INT, p STRING)
++        USING iceberg LOCATION '{escape_sql_string_literal(str(path))}'""")
++    call = f"CALL system.compute_table_stats(table => '{name}', columns => array('{{}}'))"
++    try:
++        spark.sql(f"INSERT INTO {name} VALUES (1, 'a'), (2, 'b')")
++        spark.sql(call.format("id")).collect()
++        file = _find_latest_metadata(path)["statistics"][0]
++        stats = _local_file_path(file["statistics-path"])
++        content = stats.read_bytes()
++        start = len(content) - file["file-footer-size-in-bytes"]
++        body, footer = content[:start], json.loads(content[start + 4 : -12])
++        # Two blobs that are in the file but not in the table metadata.
++        for payload in (b"first", b"second"):
++            footer["blobs"].append(
++                {
++                    "type": "custom-v1",
++                    "snapshot-id": file["snapshot-id"],
++                    "sequence-number": 1,
++                    "fields": [],
++                    "offset": len(body),
++                    "length": len(payload),
++                    "properties": {"key": "value"},
++                }
++            )
++            body += payload
++        encoded = json.dumps(footer).encode()
++        stats.write_bytes(body + b"PFA1" + encoded + struct.pack("<ii", len(encoded), 0) + b"PFA1")
++
++        for column in ("p", "id"):
++            spark.sql(call.format(column)).collect()
++        file = _find_latest_metadata(path)["statistics"][0]
++        content = _local_file_path(file["statistics-path"]).read_bytes()
++        assert len(content) == file["file-size-in-bytes"]
++        blobs = json.loads(content[-file["file-footer-size-in-bytes"] + 4 : -12])["blobs"]
++        custom = [b for b in blobs if b["type"] == "custom-v1"]
++        assert [content[b["offset"] : b["offset"] + b["length"]] for b in custom] == [b"first", b"second"]
++        assert all(b["properties"] == {"key": "value"} for b in custom)
++        assert sorted(b["fields"] for b in blobs if b not in custom) == [[1], [2]]
++        # They are still left out of the table metadata, where some readers would reject them.
++        assert sorted(b["fields"] for b in file["blob-metadata"]) == [[1], [2]]
++    finally:
++        spark.sql(f"DROP TABLE IF EXISTS {name}")
++
++
+ @pytest.mark.parametrize("version", [2, 3])
+ def test_partition_stats_full_incremental_and_reuse(spark, tmp_path, version):
+     name = "partition_stats"

@@ -1,0 +1,120 @@
+# Your table should know how to rebuild itself
+
+*We put the code inside the Iceberg table. It works today on LakeSail. Its natural home is S3 Tables.*
+
+Pick any number on a dashboard and ask what produced it. The rows are in a table. The code is in a git
+repository, if you can find the right one. The schedule is in an orchestrator. The permissions are
+somewhere else again. Nothing ties them together except people's memory.
+
+Apache Iceberg already fixed half of this. Every change to a table is a snapshot, and you can go back
+to any of them. But going back only moves the rows. The code that made them stays wherever it was, so a
+table can be on last week's data and this week's logic, and nothing will tell you.
+
+So we tried something simple: **attach the code to the snapshot.**
+
+## What a table bundle is
+
+Iceberg lets each snapshot point to a small side file, normally used for statistics. We put one more
+thing in it: a signed package with the SQL or compiled program that built that snapshot, its quality
+checks, and the exact version of every input it read.
+
+We call it a *table bundle*. It needs no change to the Iceberg format.
+
+- **Rollback covers both halves.** Rows and code move together, because they belong to the same snapshot.
+- **The table answers "what built this?"** You do not need access to the repository.
+- **It can be re-run.** Give the table to an engine that trusts the signer, and it can rebuild itself.
+
+## What we ran
+
+This runs on a laptop with [LakeSail's Sail](https://github.com/lakehq/sail), an open source engine
+written in Rust that speaks Spark's language, next to an S3-compatible store and a standard Iceberg
+catalog.
+
+We dropped one signed file into a bucket. The storage event started a job on Sail, which built three
+related tables, checked all of them, and only then published them.
+
+Then we deleted the job file and added new orders. The commit to the orders table started a refresh by
+itself, **using only the code it found on the tables**.
+
+![A signed job file or a commit to the orders table starts the dispatcher, which starts LakeSail, which publishes three tables. Later runs read the code from the tables](s3-trigger.png)
+
+We did not want to take our own word for it. So we compared five records of each run: the storage
+system's access log, the dispatcher's log, Sail's own job history, the Iceberg catalog, and the code
+inside the table files. The same upload, the same code hash, the same files and the same row counts had
+to appear in each one that records them.
+
+We also tried to break it:
+
+- **A job signed by a stranger.** Refused before it reached the engine.
+- **The same job twice.** The second one did nothing.
+- **One bad table out of three.** None of the three changed.
+- **Valid code copied onto an unrelated table.** Refused.
+- **A bad release that passed every check.** We rolled all three tables back, rows and code.
+- **New data arriving after that rollback.** The rollback stayed in place until we released it.
+
+## Why LakeSail
+
+Sail already had every piece we needed: branches, reading a table at a pinned snapshot, fast-forward and
+rollback. We added no engine features to make this work.
+
+We did find a bug. Computing statistics on a table erased the attached code, in Sail, Spark and Trino.
+We wrote fixes for Sail and for Iceberg's Spark integration, plus one that lets PyIceberg open tables
+holding blobs it does not recognise. They help anyone who stores more than one kind of statistic,
+whether or not they like this idea.
+
+## Why this points to AWS
+
+Everything around the table in our demo is a stand-in for something AWS already runs.
+
+- **Holding the table:** S3 Tables.
+- **Noticing a change:** S3 and CloudTrail events through EventBridge. We used storage events.
+- **Running on a schedule:** EventBridge Scheduler. We have not built this part.
+- **Running the code:** Lambda, or containers for larger jobs. We used Sail.
+- **Deciding what it may touch:** IAM roles and Lake Formation. We have not built this part.
+- **Vouching for the code:** KMS. We used a throwaway signing key.
+- **Proving what happened:** CloudTrail. We used the storage access log.
+
+![On AWS, a schedule or a commit would start a dispatcher that reads the code from the table, checks it, and starts a Lambda that commits rows and code together](aws-idea.png)
+
+**We have not built the AWS version.** But look at what it would mean. Today S3 Tables stores a table
+and keeps it tidy. With this, a table would arrive with its own logic, and the platform would supply the
+rest: when to run, where to run, and what it may touch. Scheduling, compute, access and audit would
+attach to the table instead of to a pipeline beside it.
+
+The unit does not have to be one table either. In our demo one bundle owns three, published and rolled
+back as a group. A whole schema can be a single release.
+
+AWS has already started down this road with managed materialized views on S3 Tables. They cover SQL. The
+opening is everything else: compiled code, other languages, and tables that still work when they leave.
+
+That last part matters for the rest of us. The bundle format should stay open, and only the machinery
+around it should belong to a cloud. The table says what it needs. The platform decides what to allow. A
+table must never be able to grant itself access.
+
+## What is not solved
+
+- **Git gets you a long way.** Writing a commit ID into each snapshot gives you much of the traceability.
+  A bundle earns its place when you cannot reach the repository, need the exact compiled program, or move
+  tables between sites.
+- **Several tables do not change at one instant.** Iceberg commits them one at a time, so a reader can
+  briefly see a mix.
+- **Running code found in storage is a serious thing to allow.** We check signatures. Managing and
+  revoking keys is not built.
+- **Managed maintenance may remove the code.** S3 Tables compacts and expires snapshots by itself. On a table
+  that rarely refreshes, that could strip the bundle. We have not tested it.
+- **Old inputs expire.** Once an input snapshot is cleaned up, that old result cannot be rebuilt.
+- **This was a small test.** One laptop, about 100,000 rows, no production use.
+
+Others are close. [Bauplan](https://docs.bauplanlabs.com/concepts/git-for-data) versions code and data
+together in its own platform. The Iceberg community is working on a
+[materialized view standard](https://github.com/apache/iceberg/pull/11041) for SQL. We have not found
+anyone attaching general code to the snapshot itself. If you know of someone, please tell us.
+
+## What we would like from you
+
+**Tell us about a time that git plus a table rollback was not enough.** A bad release, an audit, a
+handover between teams, a table nobody could rebuild. Those stories will decide whether this becomes a
+standard or stays a demo.
+
+The code, the checks and the failures are all here:
+[github.com/javaids33/lakesail-whitepaper-demo](https://github.com/javaids33/lakesail-whitepaper-demo)

@@ -1,0 +1,169 @@
+# Table bundles: keeping an Iceberg table and its code together
+
+Syed Javaid · 19 December 2026 · [Code and results](https://github.com/javaids33/lakesail-whitepaper-demo)
+
+## Summary
+
+An Iceberg snapshot records which rows a table held. It does not record what produced them. We attach the
+signed code, its quality gates and the versions of its inputs to the snapshot itself, and call the result
+a *table bundle*. It needs no change to the Iceberg format.
+
+We tested it with LakeSail's Sail engine, an S3-compatible store and a standard Iceberg catalog:
+
+- A file dropped in a bucket started a run that built, checked and published three tables.
+- With that file deleted, new input data started the next run from the code found on the tables.
+- One call rolled back the rows and the code of all three tables.
+- Five separate records of every run agreed with each other.
+
+The tests were small and ran on one laptop. The AWS design at the end is a proposal. None of it is built.
+
+## The problem
+
+A table, its code, its schedule and its permissions usually live in four systems. Iceberg can roll a table
+back, but the code stays where it was. The table can then hold last week's rows while the job that feeds it
+runs this week's logic, and nothing reports the mismatch.
+
+## Design
+
+Iceberg lets each snapshot point to a Puffin file, which normally holds statistics. A table bundle is one
+more blob in that file.
+
+| Part | What it holds |
+| --- | --- |
+| Manifest | Name, version, inputs, target tables and quality gates |
+| Code | SQL, or a program compiled to WebAssembly with its source |
+| Signature | An Ed25519 signature over the hash of the manifest and code |
+| Inputs | The snapshot ID of every input the run read |
+
+Because the bundle belongs to the snapshot, existing table operations apply to it. Rollback restores it,
+expiry removes it with its snapshot, and orphan-file cleanup leaves it alone.
+
+**Publishing.** A run writes to a branch, attaches the bundle, checks the gates and only then moves `main`.
+
+**One bundle, many tables.** A manifest can list several outputs. All of them are built and checked before
+any is published, and each carries the whole bundle. Iceberg commits one table at a time, so a reader can
+briefly see a mix of old and new tables.
+
+**Triggers.** A small dispatcher listens to storage events. A new job file starts a run. So does a commit to
+any table that a bundled table reads. The dispatcher keeps no state. It reads what to run, and whether it
+has already run, from the tables.
+
+![A signed job file or a commit to the orders table starts the dispatcher, which starts LakeSail, which publishes three tables. Later runs read the code from the tables](s3-trigger.png)
+
+## Results
+
+### The records agree
+
+Any one log can be wrong, so each run was checked against five: the store's audit log, the dispatcher's
+log, Sail's own job history, the Iceberg catalog, and the code inside the table files.
+
+| Compared | Must match |
+| --- | --- |
+| Upload | Request ID and file hash, in the audit log and the dispatcher's log |
+| Code | One hash in the job file, the dispatcher's log, every snapshot and every table file |
+| Work | Every Sail job succeeded, between the dispatcher's start and end times |
+| Files | The audit log shows a successful write for every file in the new snapshots |
+| Rows | The dispatcher, the catalog, Sail and PyIceberg report the same counts |
+| Order | Upload, start, commits, published |
+
+To test the comparison itself, we altered the records in five ways, one at a time. All five were caught.
+
+### Behaviour
+
+| Test | Result |
+| --- | --- |
+| File lands in the bucket, three tables published | 4.8 to 6.0 s |
+| Roll back three tables, rows and code | 237 ms |
+| Roll back one table | 37 to 65 ms, no job re-run |
+| Re-run an old snapshot after its input changed | Every row matches |
+| One of three tables fails a gate | None of the three changes |
+| Job signed by an unknown key | Refused before it reaches Sail |
+| Same job delivered twice | The second does nothing |
+| Signed code copied to a table it does not name | Refused |
+| New data after a rollback | Rollback stays until someone releases it |
+| Three tables copied to a second site | They refresh there from the code they carry |
+
+In total 60 checks pass: 38 for the storage-triggered flow, 10 for a single table on Sail, 7 for a
+WebAssembly runtime and 5 for the second site.
+
+### A bug found on the way
+
+Computing table statistics erased the bundle, because the new statistics file replaced the old one. This
+happens in Sail 0.8.0 and in Spark with Iceberg 1.12, and in Trino 484 unless table metadata lists the blob.
+It also erases ordinary statistics computed earlier for other columns, at least in Sail and Spark. Separately,
+PyIceberg 0.12 cannot open a table whose metadata lists a blob type it does not know.
+
+We wrote fixes for Sail, Spark and PyIceberg. With the Sail fix, the bundle survives reading, compaction,
+expiry and statistics.
+
+## Why AWS is the natural home
+
+**This section is a proposal.** Each stand-in in the demo matches a service AWS already runs.
+
+| Job | In the demo | On AWS |
+| --- | --- | --- |
+| Hold the table | Iceberg on an S3-compatible store | S3 Tables |
+| Notice a change | Storage events | CloudTrail events through EventBridge |
+| Run on a schedule | Not built | EventBridge Scheduler |
+| Run the code | Sail | Lambda, or containers for larger jobs |
+| Vouch for the code | A throwaway key | KMS |
+| Decide what it may touch | Not built | IAM roles and Lake Formation |
+| Prove what happened | The store's audit log | CloudTrail |
+
+![On AWS, a schedule or a commit would start a dispatcher that reads the code from the table, checks it, and starts a Lambda that commits rows and code together](aws-idea.png)
+
+If AWS adopted this, scheduling, compute, access and audit would attach to the table instead of to a
+pipeline beside it. S3 Tables would then be a place to run and manage Iceberg tables, not only to store
+them. A whole schema could be released and rolled back as one unit.
+
+AWS already sells [managed materialized views on S3 Tables](https://aws.amazon.com/about-aws/whats-new/2026/10/system-managed-iceberg-materialized-views/).
+They cover SQL inside AWS. Table bundles would add compiled code, rollback of code together with data, and
+tables that keep working elsewhere.
+
+Two rules would keep this safe and open:
+
+1. **The table asks and the platform decides.** A table may name the access it needs. It must never choose
+   its own role, and rolling back data must not bring back old permissions.
+2. **The bundle format stays open.** Only the machinery around it belongs to a cloud.
+
+## Related work
+
+| Work | How it differs |
+| --- | --- |
+| [Iceberg materialized view proposal](https://github.com/apache/iceberg/pull/11041) | SQL only. The definition is a separate object, so rolling back the table does not move it |
+| [Bauplan](https://docs.bauplanlabs.com/concepts/git-for-data) | Versions code and data together, in its own platform and not in the table |
+| [Databricks bundles](https://docs.databricks.com/aws/en/dev-tools/bundles/) | Deploy whole projects to a workspace. The code stays in source control |
+| [F3](https://github.com/future-file-format/f3) and [AnyBlox](https://www.vldb.org/pvldb/vol18/p4017-gienieczko.pdf) | Put WebAssembly in data files, to read the data and not to produce it |
+
+We found no project that attaches general, runnable code to Iceberg snapshots. That was a search, not a proof.
+
+## Limits and the case against
+
+An independent review of this work, done by a separate AI agent, advised narrowing it. Its main points stand:
+
+- **Git may be enough.** Writing a commit ID into each snapshot gives most of the traceability. A bundle
+  helps when the repository is out of reach, the exact compiled program matters, or tables move.
+- **Managed maintenance may remove the code.** Compaction followed by expiry probably strips the bundle from
+  a table that is rarely refreshed on S3 Tables. This has not been tested.
+- **Inputs expire.** An old result can be rebuilt only while its input snapshots exist.
+- **The signature covers the code**, not the rows or the recorded inputs.
+- **Running code from storage needs real key management.** Issuing, rotating and revoking keys is not built.
+- **Nobody has asked for it yet.** There are no users, and no test at production scale.
+
+## What would settle it
+
+1. Compare bundles with the simplest alternative, a commit ID on each snapshot, on a real incident.
+2. Ask five data teams when git plus a table rollback was not enough.
+3. Run one bundled table on S3 Tables for a month and see whether its code survives.
+
+If those hold up, the next step is a standard blob type for table code, proposed to the Iceberg community.
+
+## Reproduce it
+
+You need Docker. The first command runs the 38 checks. The second opens the same flow as a page at
+`http://127.0.0.1:18091`.
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2e
+docker compose -f deploy/compose.yaml -f deploy/trigger.yaml --profile triggered up -d --build triggered
+```

@@ -6,6 +6,7 @@ signed, because a runtime that executes code found in a bucket must know who wro
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -55,6 +56,15 @@ class Bundle:
     def entrypoint(self) -> bytes:
         return self.files[self.manifest["entrypoint"]]
 
+    @property
+    def outputs(self) -> list[dict]:
+        """Tables this bundle builds, in order. A manifest with a `target` builds just that one."""
+        return self.manifest.get("outputs") or [self.manifest]
+
+    @property
+    def targets(self) -> list[str]:
+        return [output["target"] for output in self.outputs]
+
     @cached_property
     def packed(self) -> bytes:
         buf = io.BytesIO()
@@ -74,15 +84,16 @@ class Bundle:
     def from_dir(cls, path: str | Path) -> "Bundle":
         root = Path(path)
         files = {
-            str(p.relative_to(root)): p.read_bytes()
+            p.relative_to(root).as_posix(): p.read_bytes()
             for p in sorted(root.rglob("*"))
             if p.is_file() and "target" not in p.relative_to(root).parts
         }
         bundle = cls(files)
         if bundle.kind not in KINDS:
             raise ValueError(f"unknown bundle kind {bundle.kind!r}")
-        if bundle.manifest["entrypoint"] not in files:
-            raise ValueError(f"missing entrypoint {bundle.manifest['entrypoint']!r}")
+        for output in bundle.outputs:
+            if output["entrypoint"] not in files:
+                raise ValueError(f"missing entrypoint {output['entrypoint']!r}")
         return bundle
 
     @classmethod
@@ -122,6 +133,22 @@ def verify(payload: bytes, properties: dict[str, str], trusted: set[str]) -> Bun
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(signer)).verify(
             bytes.fromhex(properties.get("signature", "")), bytes.fromhex(digest)
         )
-    except InvalidSignature as exc:
+    except (InvalidSignature, ValueError) as exc:  # ValueError: not hex, or the wrong length
         raise UntrustedBundle("bad signature") from exc
     return Bundle.unpack(payload)
+
+
+def to_job(bundle: Bundle, signed: dict[str, str]) -> bytes:
+    """One object that can be dropped in a bucket: the bundle and its signature together."""
+    return json.dumps(
+        {"properties": signed, "payload": base64.b64encode(bundle.packed).decode()}).encode()
+
+
+def from_job(data: bytes) -> tuple[bytes, dict[str, str]]:
+    """The payload and properties for `verify`. Nothing here has been checked yet."""
+    try:
+        job = json.loads(data)
+        properties = {str(k): str(v) for k, v in job["properties"].items()}
+        return base64.b64decode(job["payload"], validate=True), properties
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise UntrustedBundle("not a job file") from exc

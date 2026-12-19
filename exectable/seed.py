@@ -41,3 +41,7 @@ def create(catalog: Catalog, name: str, data: pa.Table) -> None:
     if catalog.table_exists(name):
         catalog.drop_table(name)
     catalog.create_table(name, schema=data.schema).append(data)
+
+
+def ids(start: int, n: int) -> pa.Array:
+    return pa.array(range(start, start + n), pa.int64())

@@ -105,7 +105,8 @@ def tick(catalog: Catalog, trusted: set[str]) -> list[RunResult]:
         for identifier in catalog.list_tables(namespace):
             name = ".".join(identifier)
             try:
-                code = tc.find(catalog.load_table(identifier))
+                table = catalog.load_table(identifier)
+                code = tc.find(table)
             except tc.NoCode:
                 continue
             except Exception as exc:  # one unreadable table must not stop the others
@@ -113,8 +114,12 @@ def tick(catalog: Catalog, trusted: set[str]) -> list[RunResult]:
                 continue
             if code.properties.get("kind") != "wasm":
                 continue  # SQL bundles belong to a query engine such as Sail
+            if table.properties.get(tc.HOLD) == "true":
+                continue  # rolled back on purpose: refreshing now would undo that
             try:
                 bundle = code.verified(trusted)
+                if bundle.manifest["target"] != name:
+                    raise UntrustedBundle(f"this code builds {bundle.manifest['target']}")
                 if pin_inputs(catalog, bundle) == read_pins(code.properties):
                     continue
                 result = run(catalog, bundle, code.properties)
@@ -122,6 +127,8 @@ def tick(catalog: Catalog, trusted: set[str]) -> list[RunResult]:
                 log.warning("%s: refused to run: %s", name, exc)
             except (GateFailed, sandbox.TransformFailed, CommitFailedException) as exc:
                 log.warning("%s: kept the previous version: %s", name, exc)
+            except Exception as exc:  # bad metadata on one table must not stop the others
+                log.error("%s: failed: %s: %s", name, type(exc).__name__, exc)
             else:
                 log.info("%s: refreshed, %d rows, %s", name, result.rows, result.timings_ms)
                 results.append(result)

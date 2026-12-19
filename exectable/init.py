@@ -3,7 +3,7 @@ import time
 
 from exectable.config import s3fs_client
 
-BUCKETS = ("warehouse", "othersite")
+BUCKETS = ("warehouse", "othersite", "jobs")
 
 
 def main() -> None:

@@ -52,6 +52,28 @@ The proposed materialized view spec uses the same walk for its `refresh-state`.
 Tools that compact and then expire must first copy the blob to the new snapshot. `maintain` in
 `exectable/sail.py` does this.
 
+## One bundle, many tables
+
+A manifest can list `outputs` instead of one `target`. Each output names its table, its SQL file and its
+gates. See [`shop_mart`](../transforms/shop_mart/v1.0.0/manifest.json), which builds three tables.
+
+Every table gets the whole bundle, so any one of them can answer for the group. A run builds all outputs
+on branches and checks all gates before it publishes any. Publishing is one commit per table, so a
+reader can briefly see some tables new and some old.
+
+| Recorded as | Meaning |
+| --- | --- |
+| Snapshot summary `table-code.run` | Which run wrote this snapshot. Rolling back a group means going to the same run on every table |
+| Table property `table-code.hold` | `true` after a rollback. Automatic refreshes skip the table until it is released |
+
+A runner must refuse a bundle found on a table that the bundle does not name. Otherwise, validly signed
+code could be copied onto another table.
+
+## Job files
+
+A job file is the same bundle and signature, outside a table. The local dispatcher runs one when it lands
+in the `jobs` bucket. Once the run is published the file is no longer needed.
+
 ## The WASM contract
 
 Inputs are Arrow IPC streams at `/in/<alias>.arrow`, opened read-only. The result is an Arrow IPC

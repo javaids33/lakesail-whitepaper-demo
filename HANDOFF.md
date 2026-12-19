@@ -1,73 +1,63 @@
 # Handoff, 19 December 2026
 
-Everything needed to continue is in this repo or in the pull request below. Nothing is running.
+Everything needed to continue is in this repo or in the pull requests below.
 
 ## Status
 
 | Piece | State |
 | --- | --- |
 | Product 1, table code on LakeSail | Works. 10 of 10 checks |
+| S3 starts a job, one bundle builds three tables | Works. 38 of 38 checks, comparing five separate records of each run |
 | Product 2, table-side runtime | Works as a proof. 7 of 7 checks, plus 5 of 5 for the second site |
-| Iceberg fix | Draft pull request [apache/iceberg#19609](https://github.com/apache/iceberg/pull/19609). Read it fully before marking it ready |
-| PyIceberg fix | Tested. Patch in `upstream/`, no pull request opened |
-| Sail fix | **Unfinished.** Patch in `upstream/`, not compiled since its last edit |
-| AWS version | An idea in the README. No code |
+| PyIceberg fix | Open: [apache/iceberg-python#4936](https://github.com/apache/iceberg-python/pull/4936) |
+| Sail fix | Finished and tested. No pull request yet. See [`upstream`](upstream/README.md) |
+| Iceberg fix | Draft [apache/iceberg#19609](https://github.com/apache/iceberg/pull/19609). Read it fully before marking it ready |
+| Paper and Substack article | Written, in [`docs/article`](docs/article). The owner posts to Substack |
+| AWS version | An idea. No code |
+
+## Run everything
+
+You need Docker and git.
+
+```bash
+# The original 17 checks
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo
+# S3 starts jobs on Sail: 38 checks
+docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2e
+# The same as a page: http://127.0.0.1:18091
+docker compose -f deploy/compose.yaml -f deploy/trigger.yaml --profile triggered up -d --build triggered
+# Product 1 as a page: http://127.0.0.1:18090
+docker compose -f deploy/compose.yaml --profile live up -d --build live
+```
+
+Do not add `--no-deps`. The first command recreates MinIO without storage events, and the second needs
+them. Without `--no-deps`, Compose puts them back.
 
 ## Plan
 
-1. Finish the Sail fix (steps below).
-2. Open the PyIceberg and Sail pull requests, once you approve them.
-3. Get the Iceberg pull request reviewed.
-4. Prototype the AWS flow locally: add `schedule` and `network` to the manifest, then a dispatcher that
-   runs each refresh as a separate short-lived job.
-5. Make the runtime sturdier: stream data in batches, lock per table, manage keys.
-6. Propose a standard blob type on the Iceberg dev list, showing two engines on one table.
-7. Take it to one on-premises storage vendor.
+1. Open the Sail pull request once the owner approves it, then answer reviews on both.
+2. Get the PyIceberg fix released before the Iceberg one lands. The reason is in [`upstream`](upstream/README.md).
+3. Find out whether anyone needs this: compare it with a commit ID on each snapshot, and ask five data teams.
+4. Run one bundled table on real S3 Tables for a month. Its maintenance may remove the code.
+5. Only then: contracts in the manifest, and an AWS prototype. See [the plan](docs/PLAN.md).
+6. Propose a standard blob type on the Iceberg dev list.
 
-## Set up the new computer
+## Things that cost time to find out
 
-You need Docker and git. This repeats the 17 main checks:
-
-```bash
-git clone https://github.com/javaids33/lakesail-whitepaper-demo && cd lakesail-whitepaper-demo
-docker compose -f deploy/compose.yaml --profile demo run --build --rm demo
-```
-
-All runs so far were on an Apple silicon Mac. Local development was tested with Python 3.11, not the
-3.12 shown in the README.
-
-## Finish the Sail fix
-
-Sail needs Rust 1.99.1 and compiles about 950 crates, so this is the step that wants the faster computer.
-Run this from the folder that contains this repo:
-
-```bash
-git clone https://github.com/lakehq/sail && cd sail
-git checkout -b iceberg-preserve-puffin-blobs da64249b745057df4ad1b565ff0bb0633f55153c
-git apply ../lakesail-whitepaper-demo/upstream/sail-preserve-puffin-blobs-WIP.patch
-cargo test -p sail-iceberg --lib -- puffin stats
-cargo build -p sail-cli
-```
-
-The first build failed because `ObjectStoreExt` was not imported in `procedure/stats/table.rs`. The
-import is now in the patch, but other errors may follow.
-
-Then:
-
-1. Start the built `sail` with the settings of the `sail` service in `deploy/compose.yaml`, and check
-   that `compute_table_stats` keeps the code. `exectable/interop.py` does this when `EXT_SAIL_REMOTE`
-   points at that server. It overwrites `docs/results/interop.json`, which records stock Sail 0.8.0, so
-   restore that file afterwards.
-2. Run the changed Python test, `test_iceberg_stats.py`. It needs a `maturin develop` build.
-3. Run `cargo clippy` and `cargo fmt` as Sail's contributing guide asks.
+- Sail fills `system.execution` only with `SAIL_MODE=local-cluster`.
+- The catalog is called `lake`, so a namespace must not be. Sail then reports an empty namespace.
 
 ## Not tested yet
 
+- Anything on AWS.
 - The `runtime` service in `deploy/compose.yaml`, which runs product 2 continuously.
 - Sail's own orphan-file cleanup.
 - The Iceberg fix on Spark versions other than 4.2.
 
-## Waiting on you
+## Waiting on the owner
 
-- May the PyIceberg and Sail pull requests be opened from your account?
-- Product name, first customer and licence. See [the plan](docs/PLAN.md#decisions-for-you).
+- May the Sail pull request be opened from your account?
+- Read the pull requests, so you can answer reviewers.
+- `CLAUDE.md` still says the PyIceberg and Sail pull requests need your answer. Update it when you are ready.
+- Product name ("table bundle" is recommended), first customer and licence. See
+  [the plan](docs/PLAN.md#decisions-for-you) and [the pattern](docs/PATTERN.md).

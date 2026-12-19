@@ -17,13 +17,35 @@ Parts of it, yes. I did not find anyone attaching general, executable code to Ic
 opening is everything that product does not cover: code beyond SQL, rollback of code with data, and
 tables that keep working outside AWS.
 
+Two more things to watch, found later on 19 December 2026. The vote on the Iceberg materialized view spec
+opened on 16 November, and Iceberg has a spec for SQL user-defined functions. Bauplan also publishes
+several tables from one run.
+
+## Where this could go: contracts first
+
+**An idea, not a feature. None of it is built.**
+
+> The table carries its code, its contract and the access it needs. The platform decides what to allow.
+
+1. **Contract.** Schema, freshness, owner and quality gates, signed with the code. Only the gates exist.
+2. **Access request.** The table names what it needs, such as "read `raw.orders`". It must never choose its
+   own role, because then anyone who can write to the table could grant themselves access.
+3. **Platform adapter.** On AWS, the operator maps requests to IAM roles and Lake Formation grants, KMS
+   vouches for signatures, and EventBridge starts runs.
+
+The open format should hold the code, contract and access request. Adapters can belong to a platform.
+Permissions must not roll back with the data: going back to last month's rows must not bring back last
+month's access.
+
 ## Expected impact
 
 **Measured here, on small demo tables**
 
 | Change | Result |
 | --- | --- |
-| Undoing a bad release | 1 metadata commit, 37 ms, no job re-run |
+| Undoing a bad release | 1 metadata commit, 37 to 65 ms over several runs, no job re-run |
+| Undoing a bad release of three tables | One call, 3 commits, 237 ms |
+| From a file landing in S3 to three published tables | 4.8 to 6.0 s |
 | Reproducing an old result after its input changed | Row for row |
 | Moving tables to a second site | 3 tables refreshed there from the code they carried |
 | Storage cost | About 220 KiB per refresh for a Rust transform. Hourly refreshes add about 2 GB per table per year if snapshots are never expired |
@@ -37,11 +59,27 @@ tables that keep working outside AWS.
 | Iceberg users in general | Small but real | The statistics fix helps anyone who stores extra blobs |
 | Teams happy with dbt or Airflow plus git | Low | They can already find the code. The gain is rollback and portability |
 
-Rollback covers one table. Tables built from it refresh on the next run, and anything already sent to
-another system stays sent.
+Rollback covers one table, or all tables of one bundle. Tables built from them refresh on the next run,
+and anything already sent to another system stays sent.
 
 The biggest unknown is demand: no customer has been asked yet. The biggest technical risk is trust,
 because running code found in storage needs key management that is not built.
+
+## An independent review disagreed with parts of this
+
+A separate agent reviewed the repo on 19 December 2026. Its advice was to **narrow**: land the upstream
+fixes, keep product 1 small, and pause product 2 and AWS until someone asks for them.
+
+- **Git may be enough.** Writing a commit ID into each snapshot gives most of the traceability.
+- **S3 Tables may lose the code.** Its default compaction and snapshot expiry probably remove the code from
+  a table that is rarely refreshed. Nobody has tested this.
+- **Old inputs expire.** Input snapshots are not protected, so reproducibility ends when they are removed.
+- **The signature covers the code only**, not the recorded inputs or the rows.
+
+It also found three bugs that are now fixed: a refresh could undo a rollback, signed code could be copied
+to another table, and a malformed signature crashed the runtime.
+
+Its suggested next steps: compare against a commit-ID-only version, ask five teams, and test S3 Tables.
 
 ## Product 1: table code on LakeSail
 
@@ -51,7 +89,8 @@ fast-forward, so no Sail change is required to start.
 | Step | Done when |
 | --- | --- |
 | Now | The 10 checks in this repo pass |
-| Next | Sail keeps existing Puffin blobs (unfinished patch in `upstream/`) |
+| Done | One bundle builds, publishes and rolls back several tables. Storage events start runs on Sail |
+| Next | Sail keeps existing Puffin blobs (fix in `upstream/`) |
 | Then | Discuss with LakeSail: `CALL system.attach_code` and `CALL system.run_code`, so the branch and attach steps happen inside Sail in one commit |
 | Later | A/B runs: each variant on its own branch, compared, and the winner fast-forwarded |
 

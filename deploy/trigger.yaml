@@ -1,0 +1,57 @@
+# Storage events start jobs on Sail. Use together with compose.yaml:
+#   docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2e
+services:
+  minio:
+    environment:
+      # Events for the dispatcher (S3 event notifications on AWS).
+      MINIO_NOTIFY_WEBHOOK_ENABLE_SAIL: "on"
+      MINIO_NOTIFY_WEBHOOK_ENDPOINT_SAIL: http://dispatcher:8091/
+      MINIO_NOTIFY_WEBHOOK_QUEUE_DIR_SAIL: /tmp
+      # Every S3 call, for the independent log (CloudTrail data events on AWS).
+      MINIO_AUDIT_WEBHOOK_ENABLE_LOG: "on"
+      MINIO_AUDIT_WEBHOOK_ENDPOINT_LOG: http://s3-log:8092/
+    depends_on: { s3-log: { condition: service_started } }
+
+  s3-log:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    command: ["python", "-m", "exectable.s3log", "/logs/s3.ndjson"]
+    volumes: [logs:/logs]
+
+  # Sail records jobs, stages and tasks in its system tables only when it runs as a cluster.
+  sail:
+    environment: { SAIL_MODE: local-cluster }
+
+  dispatcher:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    depends_on: { sail: { condition: service_healthy } }
+    environment: &env
+      AWS_ACCESS_KEY_ID: admin
+      AWS_SECRET_ACCESS_KEY: password
+      AWS_REGION: us-east-1
+      EXT_CATALOG_URI: http://iceberg-rest:8181
+      EXT_S3_ENDPOINT: http://minio:9000
+      EXT_SAIL_REMOTE: sc://sail:50051
+    command: ["python", "-W", "ignore", "-m", "exectable.dispatcher", "--trust-file", "/trust/keys", "--log", "/logs/dispatcher.ndjson"]
+    volumes: ["logs:/logs", "trust:/trust:ro"]
+
+  e2e:
+    profiles: [e2e]
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    depends_on: { dispatcher: { condition: service_started } }
+    environment: *env
+    command: ["python", "-W", "ignore", "-m", "exectable.e2e"]
+    volumes: ["logs:/logs:ro", "trust:/trust", "../transforms:/app/transforms:ro", "../docs/results:/app/docs/results"]
+
+  # The same thing as a page:  http://127.0.0.1:18091
+  triggered:
+    profiles: [triggered]
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    depends_on: { dispatcher: { condition: service_started } }
+    environment: *env
+    command: ["python", "-W", "ignore", "-m", "exectable.triggered", "0.0.0.0"]
+    volumes: ["logs:/logs:ro", "trust:/trust", "../transforms:/app/transforms:ro"]
+    ports: ["127.0.0.1:18091:8090"]
+
+volumes:
+  logs:
+  trust:

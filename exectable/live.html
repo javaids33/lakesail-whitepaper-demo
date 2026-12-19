@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Executable tables, live on Sail</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#111,#f4f4f0);--mid:light-dark(#55554f,#b4b4ac);--plane:light-dark(#efefeb,#2b2b29);--line:light-dark(#111,#8a8a84);--bar:light-dark(#4a4a45,#c9c9c1);--hot:#ffe600}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 system-ui,sans-serif}
+main{max-width:1240px;margin:auto;padding:28px max(3vw,16px) 48px}
+h1{font-size:30px;font-weight:600;line-height:1.15;margin:0 0 6px}h2{font-size:18px;font-weight:600;margin:0 0 10px}
+p{margin:0}.mid{color:var(--mid)}small{font-size:14px;color:var(--mid)}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;margin:20px 0 12px}
+button{font:500 15px/1 system-ui,sans-serif;min-height:42px;padding:0 15px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button:disabled{opacity:.4;cursor:default}button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+#said{padding:13px 16px 6px;background:var(--plane);font-size:17px}
+.why{background:var(--plane);padding:4px 16px 14px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}.why b,.plan b{display:block;font-weight:600}@media(max-width:820px){.why,.plan{grid-template-columns:minmax(0,1fr)!important}}
+.plan{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:30px;margin-top:36px;border-top:1.5px solid var(--line);padding-top:24px}ul{margin:0;padding-left:1.1em}li{margin-bottom:6px}
+.snaps{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;margin:10px 0 30px}
+.snap{border:1.5px solid var(--line);display:flex;flex-direction:column}.snap.main{outline:5px solid var(--hot)}
+.snap>div{padding:12px 14px}.snap>div+div{border-top:1.5px solid var(--line)}.snap .acts{margin-top:auto;display:flex;flex-wrap:wrap;gap:8px}.acts button{min-height:34px;font-size:14px;padding:0 11px}
+.snap b{display:block;font-size:24px;font-weight:600;line-height:1.25}.gone b{text-decoration:underline wavy}
+pre{margin:6px 0 0;font:13px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:34px}@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+.bars{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;height:190px;border-bottom:1.5px solid var(--line)}
+.bars div{display:flex;align-items:end;height:100%}.bars i{display:block;width:100%;background:var(--bar);border-radius:4px 4px 0 0}.bars div:hover i,.bars div:focus i{background:var(--ink)}
+.axis{display:flex;justify-content:space-between}#tip{min-height:24px}
+#sql{max-height:330px;overflow:auto;background:var(--plane);padding:4px 14px 12px}#sql pre+pre{border-top:1px solid var(--mid);padding-top:6px}
+</style></head><body><main>
+<h1>A table that carries its own code, live on LakeSail</h1>
+<p class="mid">Each button sends SQL to a running Sail server. Everything shown is read back from the Iceberg table afterwards.</p>
+<div class="ctl" id="ctl"></div>
+<p id="said" role="status">Reading the table…</p><div class="why" id="why"></div>
+<h2 style="margin-top:26px">Snapshots <small id="orders"></small></h2>
+<div class="snaps" id="snaps"></div>
+<div class="two"><section><h2>Revenue per day on main</h2><div class="bars" id="bars"></div><div class="axis" id="axis"></div><p id="tip" class="mid"></p></section>
+<section><h2>SQL sent to Sail by the last click</h2><div id="sql" tabindex="0"><p class="mid">Nothing yet.</p></div></section></div>
+<div class="plan">
+<section><h2>Already in Sail</h2><ul><li>Branches, so a release can be checked before anyone reads it</li><li>Reading an input at a fixed snapshot</li><li>Fast-forward and rollback</li><li>Extra fields on a snapshot</li></ul></section>
+<section><h2>What this project adds</h2><ul><li>The signed code, stored in the table's statistics file (<code>tablecode.py</code>, <code>bundle.py</code>)</li><li>The order of steps that keeps bad releases off main (<code>sail.py</code>)</li><li>A fix so computing statistics keeps the code (<code>upstream/</code>)</li></ul></section>
+<section><h2>What comes next</h2><ul><li>Jobs started by S3 events, and one bundle for many tables: working, see the trigger demo</li><li>Contracts: schema, freshness and owner, signed with the code</li><li>The same thing on AWS: an idea, not built</li></ul></section></div>
+</main><script>
+const WHY={
+start:['Orders exist. Nothing has been built from them.','You will build a revenue table, break it, and get it back.','Release 1.0.0'],
+'1.0.0':['Sail built the table on a branch from a fixed snapshot of the orders. The signed SQL was attached, the gates passed, and main moved.','The table itself now answers “what built this?”.','Release 1.1.0'],
+'1.1.0':['This version lost the filter on cancelled orders. No gate looks for that, so it went live with revenue about 3 million too high.','Tests never catch everything. This is the release you need to undo.','Roll back to this, on the 1.0.0 card'],
+'1.2.0':['This version sums the wrong status, so revenue is empty. The not_null gate failed on the branch.','Readers never saw it. The yellow box did not move.','5,000 new orders arrive'],
+rollback:['Main points at the older snapshot again. The code came back with the rows because both belong to it.','Without this, you restore the data and then hunt for the matching code.','Release 1.2.0'],
+orders:['The orders table grew. The revenue table did not change.','Each snapshot remembers which orders it was built from, so old results can still be rebuilt.','Re-run and compare'],
+reproduce:['Sail ran the code stored on that snapshot against the inputs recorded there, and compared every row.','This is what an audit asks for.','Compute statistics'],
+stock:['Sail 0.8.0 writes a new statistics file and drops whatever else was in the old one.','This is a real bug. It also drops other engines’ statistics. We wrote a fix.','Release 1.0.0 again, then patched Sail if that button is shown'],
+patched:['The patched Sail copied the code into the new statistics file.','The same command no longer destroys anything.','Start again'],
+};
+const explain=a=>{const w=WHY[a.version||a.server||a.action]||WHY.start;$('why').innerHTML=['What happened','Why it matters','Try next'].map((t,i)=>`<p><b>${t}</b>${esc(w[i])}</p>`).join('')};
+
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money=v=>Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+let busy=false;
+const button=(label,action,args={},off=false)=>`<button data-go="${esc(JSON.stringify({action,...args}))}"${off?' disabled':''}>${esc(label)}</button>`;
+function draw(s){
+  const any=s.snapshots.length>0;
+  $('ctl').innerHTML=button('Release 1.0.0','release',{version:'1.0.0'})+button('Release 1.1.0 (bad, passes gates)','release',{version:'1.1.0'},!any)+button('Release 1.2.0 (breaks a gate)','release',{version:'1.2.0'},!any)+button('5,000 new orders arrive','orders')
+    +s.servers.map(n=>button(`Compute statistics, ${n==='stock'?'Sail 0.8.0':'patched Sail'}`,'stats',{server:n},!any)).join('')+button('Start again','reset');
+  $('orders').textContent=`built from ${s.orders.toLocaleString('en-US')} orders`;
+  $('snaps').innerHTML=s.unreadable?`<p>PyIceberg cannot open this table: ${esc(s.unreadable)}</p>`:any?s.snapshots.map(n=>`<div class="snap${n.main?' main':''}${n.missing?' gone':''}">
+    <div><small>${n.main?'main points here':n.branch?'on branch '+esc(n.branch):'earlier snapshot'}</small><b>${n.revenue?money(n.revenue):'NULL in revenue'}</b><small>total revenue</small></div>
+    <div><small>Code on this snapshot</small><b>${n.missing?'missing':esc(n.version)}</b>${n.missing?`<small>${esc(n.missing)}</small>`:`<small>sha256 ${esc(n.sha)}, signature valid</small><pre>${esc(n.sql)}</pre>`}</div>
+    <div><small>Blobs in its statistics file</small><pre>${n.blobs.length?n.blobs.map(esc).join('\n'):'none'}</pre></div>
+    <div class="acts">${n.missing?'':button('Re-run and compare','reproduce',{snapshot:n.id})}${n.main||n.branch?'':button('Roll back to this','rollback',{snapshot:n.id})}</div></div>`).join(''):'<p class="mid">No revenue table yet. Release 1.0.0 to build it.</p>';
+  const top=Math.max(1,...s.days.map(d=>+d.revenue));
+  $('bars').innerHTML=s.days.map(d=>`<div tabindex="0" data-tip="${esc(d.day)}: ${money(d.revenue)}" aria-label="${esc(d.day)}: ${money(d.revenue)}"><i style="height:${100*d.revenue/top}%"></i></div>`).join('');
+  $('axis').innerHTML=s.days.length?`<small>${esc(s.days[0].day)}</small><small>highest day ${money(top)}</small><small>${esc(s.days.at(-1).day)}</small>`:'';
+  $('tip').textContent='';
+}
+const tip=e=>{const d=e.target.closest?.('[data-tip]');if(d)$('tip').textContent=d.dataset.tip};
+$('bars').onmouseover=tip;$('bars').addEventListener('focusin',tip);
+document.onclick=async e=>{
+  const b=e.target.closest('[data-go]');if(!b||busy)return;
+  busy=true;document.querySelectorAll('button').forEach(x=>x.disabled=true);$('said').textContent='Running on Sail…';
+  try{
+    const r=await(await fetch('/do',{method:'POST',headers:{'Content-Type':'application/json'},body:b.dataset.go})).json();
+    draw(r.state??await(await fetch('/state')).json());
+    $('said').textContent=r.said;if(r.state)explain(JSON.parse(b.dataset.go));
+    $('sql').innerHTML=r.sql.length?r.sql.map(q=>`<pre>${esc(q)}</pre>`).join(''):'<p class="mid">None. This step used the catalog directly.</p>';
+  }catch(err){$('said').textContent='The demo server did not answer: '+err.message;$('ctl').querySelectorAll('button').forEach(x=>x.disabled=false)}
+  busy=false;
+};
+fetch('/state').then(r=>r.json()).then(s=>{draw(s);explain({});$('said').textContent=s.snapshots.length?'Ready.':'Ready. Start with release 1.0.0.'}).catch(e=>$('said').textContent='The demo server did not answer: '+e.message);
+</script></body></html>

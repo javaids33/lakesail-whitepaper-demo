@@ -106,6 +106,33 @@ services:
     volumes: ["../transforms:/app/transforms:ro", "../docs/results:/app/docs/results"]
     command: ["python", "-W", "ignore", "-m", "exectable.demo"]
 
+  # Product 1 as a page that drives Sail live:  http://127.0.0.1:18090
+  live:
+    profiles: [live, patched]
+    <<: *app
+    depends_on: { sail-live: { condition: service_healthy } }
+    environment:
+      <<: *catalog
+      EXT_SAIL_REMOTE: sc://sail-live:50051
+      EXT_SAIL_PATCHED_REMOTE: "${EXT_SAIL_PATCHED_REMOTE:-}"
+    volumes: ["../transforms:/app/transforms:ro"]
+    command: ["python", "-W", "ignore", "-m", "exectable.live", "0.0.0.0"]
+    ports: ["127.0.0.1:18090:8090"]
+
+  # Sail records jobs, stages and tasks in its system tables only when it runs as a cluster.
+  sail-live:
+    profiles: [live, patched]
+    extends: { service: sail }
+    environment: { SAIL_MODE: local-cluster }
+    ports: !override []
+
+  # Sail with the fix from upstream/. Compiles Sail, so the first build is slow.
+  sail-patched:
+    profiles: [patched]
+    extends: { service: sail }
+    build: { context: .., dockerfile: deploy/sail-patched.Dockerfile }
+    ports: !override ["127.0.0.1:15052:50051"]
+
   # Product 2 as a service. Set TRUSTED_KEY to the public key that signs your releases.
   runtime:
     profiles: [runtime]

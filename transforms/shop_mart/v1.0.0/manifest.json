@@ -1,0 +1,20 @@
+{
+  "name": "shop_mart",
+  "version": "1.0.0",
+  "kind": "sql",
+  "inputs": {"orders": "raw.orders"},
+  "outputs": [
+    {
+      "name": "clean_orders", "target": "mart.clean_orders", "entrypoint": "clean_orders.sql",
+      "gates": [{"check": "min_rows", "value": 1}, {"check": "unique", "column": "order_id"}]
+    },
+    {
+      "name": "daily_revenue", "target": "mart.daily_revenue", "entrypoint": "daily_revenue.sql",
+      "gates": [{"check": "unique", "column": "day"}, {"check": "not_null", "column": "revenue"}]
+    },
+    {
+      "name": "order_sizes", "target": "mart.order_sizes", "entrypoint": "order_sizes.sql",
+      "gates": [{"check": "unique", "column": "size"}, {"check": "not_null", "column": "revenue"}]
+    }
+  ]
+}
