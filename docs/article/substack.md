@@ -24,9 +24,35 @@ We call it a *table bundle*. It needs no change to the Iceberg format.
 - **The table answers "what built this?"** You do not need access to the repository.
 - **It can be re-run.** Give the table to an engine that trusts the signer, and it can rebuild itself.
 
+## What we add to Iceberg
+
+Very little. Yellow is ours, and everything else is Iceberg as it is today.
+
+![Iceberg's layers, with our additions in yellow: a hold property in the table metadata, three entries in the snapshot summary, one blob in the statistics file, and a dispatcher and runner outside the table](what-we-add.png)
+
+**Inside the table, three additions:**
+
+- **One blob in the statistics file.** It holds the manifest, the SQL or compiled code, the signature and the
+  snapshot ID of every input.
+- **Three entries in the snapshot summary:** the code's hash, its version and the run ID. Any engine can show
+  them with a normal query.
+- **One table property, `table-code.hold`.** It stops automatic refreshes after a rollback.
+
+**Outside the table, two small programs:**
+
+- **A runner**, which builds on a branch, attaches the code, runs the checks and then publishes.
+- **A dispatcher**, which listens for storage events and starts the runner. It keeps no state of its own.
+
+**What stays the same:** the table format version, data files, manifests, the catalog and its API. An engine
+that knows nothing about bundles still reads the table normally.
+
+**What it costs:** the bundle for our three tables adds about 1.4 KB per table per refresh. A refresh also
+makes five small metadata commits per table where a plain overwrite makes one, because it goes through a
+branch. A compiled Rust program is larger, about 220 KB each time.
+
 ## What we ran
 
-This runs on a laptop with [LakeSail's Sail](https://github.com/lakehq/sail), an open source engine
+This runs on one desktop PC with [LakeSail's Sail](https://github.com/lakehq/sail), an open source engine
 written in Rust that speaks Spark's language, next to an S3-compatible store and a standard Iceberg
 catalog.
 
@@ -52,14 +78,43 @@ We also tried to break it:
 - **A bad release that passed every check.** We rolled all three tables back, rows and code.
 - **New data arriving after that rollback.** The rollback stayed in place until we released it.
 
+## The exact setup
+
+**Machine:** AMD Ryzen 5 5600X (6 cores, 12 threads), 32 GB of memory, NVMe SSD, Windows 10. Everything ran in
+Docker 29.1 with 12 CPUs and 15.6 GB available.
+
+**Software:**
+
+- Sail 0.8.0, the released version, unmodified, in local cluster mode
+- PySpark Connect client 4.1.4, to send SQL to Sail
+- Apache Iceberg REST catalog, the 1.10.1 test image, with Iceberg format version 2 tables
+- PyIceberg 0.12.0, to attach and read the bundle
+- MinIO, December 2026 build, as the S3-compatible store
+- Python 3.12, with Ed25519 signatures and zstd compression
+- For the engine comparison, run earlier on an Apple silicon Mac: Spark 4.1.1 with Iceberg 1.12.0, and Trino 484
+
+**Data:** 100,000 generated orders over 14 days, about 12% of them cancelled. One bundle with three SQL files
+builds `clean_orders` (about 88,000 rows), `daily_revenue` (14 rows) and `order_sizes` (3 rows).
+
+**Measured:**
+
+- File lands in the bucket to three tables published: 4.8 to 6.0 seconds
+- Work inside Sail for one run: 30 to 36 jobs and 58 to 64 tasks, all successful
+- Rolling back all three tables, rows and code: 237 milliseconds
+- Rolling back a single table: 43 to 65 milliseconds, with no job re-run
+
+**Checks:** 60 in total, all passing. 38 cover the flow above, 10 a single table, 7 a WebAssembly version and
+5 a copy of the tables moved to a second site. These numbers show that it works. They are not a benchmark.
+
 ## Why LakeSail
 
 Sail already had every piece we needed: branches, reading a table at a pinned snapshot, fast-forward and
 rollback. We added no engine features to make this work.
 
 We did find a bug. Computing statistics on a table erased the attached code, in Sail, Spark and Trino.
-We wrote fixes for Sail and for Iceberg's Spark integration, plus one that lets PyIceberg open tables
-holding blobs it does not recognise. They help anyone who stores more than one kind of statistic,
+We proposed fixes for [Sail](https://github.com/lakehq/sail/pull/3374) and for
+[Iceberg's Spark integration](https://github.com/apache/iceberg/pull/19609), plus one that lets
+[PyIceberg](https://github.com/apache/iceberg-python/pull/4936) open tables holding blobs it does not recognise. They help anyone who stores more than one kind of statistic,
 whether or not they like this idea.
 
 ## Why this points to AWS
@@ -103,7 +158,7 @@ table must never be able to grant itself access.
 - **Managed maintenance may remove the code.** S3 Tables compacts and expires snapshots by itself. On a table
   that rarely refreshes, that could strip the bundle. We have not tested it.
 - **Old inputs expire.** Once an input snapshot is cleaned up, that old result cannot be rebuilt.
-- **This was a small test.** One laptop, about 100,000 rows, no production use.
+- **This was a small test.** One PC, about 100,000 rows, no production use.
 
 Others are close. [Bauplan](https://docs.bauplanlabs.com/concepts/git-for-data) versions code and data
 together in its own platform. The Iceberg community is working on a

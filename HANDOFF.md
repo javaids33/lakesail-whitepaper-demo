@@ -10,7 +10,7 @@ Everything needed to continue is in this repo or in the pull requests below.
 | S3 starts a job, one bundle builds three tables | Works. 38 of 38 checks, comparing five separate records of each run |
 | Product 2, table-side runtime | Works as a proof. 7 of 7 checks, plus 5 of 5 for the second site |
 | PyIceberg fix | Open: [apache/iceberg-python#4936](https://github.com/apache/iceberg-python/pull/4936) |
-| Sail fix | Finished and tested. No pull request yet. See [`upstream`](upstream/README.md) |
+| Sail fix | Open: [lakehq/sail#3374](https://github.com/lakehq/sail/pull/3374) |
 | Iceberg fix | Draft [apache/iceberg#19609](https://github.com/apache/iceberg/pull/19609). Read it fully before marking it ready |
 | Paper and Substack article | Written, in [`docs/article`](docs/article). The owner posts to Substack |
 | AWS version | An idea. No code |
@@ -35,7 +35,7 @@ them. Without `--no-deps`, Compose puts them back.
 
 ## Plan
 
-1. Open the Sail pull request once the owner approves it, then answer reviews on both.
+1. Answer reviews on the Sail and PyIceberg pull requests.
 2. Get the PyIceberg fix released before the Iceberg one lands. The reason is in [`upstream`](upstream/README.md).
 3. Find out whether anyone needs this: compare it with a commit ID on each snapshot, and ask five data teams.
 4. Run one bundled table on real S3 Tables for a month. Its maintenance may remove the code.
@@ -56,8 +56,7 @@ them. Without `--no-deps`, Compose puts them back.
 
 ## Waiting on the owner
 
-- May the Sail pull request be opened from your account?
 - Read the pull requests, so you can answer reviewers.
-- `CLAUDE.md` still says the PyIceberg and Sail pull requests need your answer. Update it when you are ready.
+- `CLAUDE.md` still says to ask before opening the PyIceberg and Sail pull requests. Both are open now.
 - Product name ("table bundle" is recommended), first customer and licence. See
   [the plan](docs/PLAN.md#decisions-for-you) and [the pattern](docs/PATTERN.md).

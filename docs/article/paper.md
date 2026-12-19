@@ -15,7 +15,7 @@ We tested it with LakeSail's Sail engine, an S3-compatible store and a standard 
 - One call rolled back the rows and the code of all three tables.
 - Five separate records of every run agreed with each other.
 
-The tests were small and ran on one laptop. The AWS design at the end is a proposal. None of it is built.
+The tests were small and ran on one PC. The AWS design at the end is a proposal. None of it is built.
 
 ## The problem
 
@@ -35,6 +35,27 @@ more blob in that file.
 | Signature | An Ed25519 signature over the hash of the manifest and code |
 | Inputs | The snapshot ID of every input the run read |
 
+### What is added to Iceberg
+
+![Iceberg's layers, with our additions in yellow: a hold property in the table metadata, three entries in the snapshot summary, one blob in the statistics file, and a dispatcher and runner outside the table](what-we-add.png)
+
+| Layer | Iceberg today | Added |
+| --- | --- | --- |
+| Catalog | Standard REST catalog | Nothing |
+| Table metadata | Schema, branches, snapshots, properties | Property `table-code.hold` |
+| Snapshot | Files plus a free-form summary | Summary keys `table-code.sha256`, `.version` and `.run` |
+| Manifests and data files | Parquet rows | Nothing |
+| Statistics file | Puffin blobs, tied to a snapshot by its ID | One blob of type `rustlake-table-code-v1` |
+| Outside the table | Engines and schedulers | A runner and a stateless dispatcher |
+
+The format version does not change, and engines that know nothing about bundles read the table normally.
+
+The cost is small but not zero. The three-table bundle adds about 1.4 KB per table per refresh, and one with
+a compiled Rust program about 220 KB. Publishing through a branch takes five metadata commits per table
+(create branch, write, attach, fast-forward, drop branch) where a plain overwrite takes one.
+
+### How it behaves
+
 Because the bundle belongs to the snapshot, existing table operations apply to it. Rollback restores it,
 expiry removes it with its snapshot, and orphan-file cleanup leaves it alone.
 
@@ -49,6 +70,23 @@ any table that a bundled table reads. The dispatcher keeps no state. It reads wh
 has already run, from the tables.
 
 ![A signed job file or a commit to the orders table starts the dispatcher, which starts LakeSail, which publishes three tables. Later runs read the code from the tables](s3-trigger.png)
+
+## Test setup
+
+| Part | Used |
+| --- | --- |
+| Machine | AMD Ryzen 5 5600X (6 cores, 12 threads), 32 GB memory, NVMe SSD, Windows 10 |
+| Containers | Docker 29.1 with 12 CPUs and 15.6 GB available |
+| Engine | Sail 0.8.0, unmodified, in local cluster mode, with the PySpark Connect 4.1.4 client |
+| Catalog | Apache Iceberg REST test image 1.10.1, format version 2 tables |
+| Store | MinIO `RELEASE.2026-12-14`, with event and audit webhooks |
+| Libraries | PyIceberg 0.12.0, wasmtime 51, Python 3.12 |
+| Engine comparison | Spark 4.1.1 with Iceberg 1.12.0, Trino 484, PyIceberg 0.12.0. Run earlier on an Apple silicon Mac |
+| Data | 100,000 generated orders over 14 days, about 12% cancelled, then batches of 5,000 |
+| Bundle | Three SQL files: `clean_orders` (about 88,000 rows), `daily_revenue` (14), `order_sizes` (3) |
+
+A run used 30 to 36 Sail jobs and 58 to 64 tasks. The timings below show that the design works at this size.
+They are not a benchmark.
 
 ## Results
 
@@ -74,7 +112,7 @@ To test the comparison itself, we altered the records in five ways, one at a tim
 | --- | --- |
 | File lands in the bucket, three tables published | 4.8 to 6.0 s |
 | Roll back three tables, rows and code | 237 ms |
-| Roll back one table | 37 to 65 ms, no job re-run |
+| Roll back one table | 43 to 65 ms, no job re-run |
 | Re-run an old snapshot after its input changed | Every row matches |
 | One of three tables fails a gate | None of the three changes |
 | Job signed by an unknown key | Refused before it reaches Sail |
@@ -93,7 +131,8 @@ happens in Sail 0.8.0 and in Spark with Iceberg 1.12, and in Trino 484 unless ta
 It also erases ordinary statistics computed earlier for other columns, at least in Sail and Spark. Separately,
 PyIceberg 0.12 cannot open a table whose metadata lists a blob type it does not know.
 
-We wrote fixes for Sail, Spark and PyIceberg. With the Sail fix, the bundle survives reading, compaction,
+We proposed fixes for [Sail](https://github.com/lakehq/sail/pull/3374),
+[Spark](https://github.com/apache/iceberg/pull/19609) and [PyIceberg](https://github.com/apache/iceberg-python/pull/4936). With the Sail fix, the bundle survives reading, compaction,
 expiry and statistics.
 
 ## Why AWS is the natural home

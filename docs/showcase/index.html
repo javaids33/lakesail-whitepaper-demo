@@ -113,7 +113,7 @@ figure{margin:0}figure+figure{margin-top:44px}figcaption{margin-top:10px;color:v
 <section class="band plane"><div class="in two"><div><h2>What goes upstream</h2><ul>
 <li><b>Iceberg:</b> keep existing blobs when computing statistics. Today, computing one column's statistics also discards another's.</li>
 <li><b>PyIceberg:</b> open tables that list an unknown blob type. <a href="https://github.com/apache/iceberg-python/pull/4936">Proposed</a>.</li>
-<li><b>Sail:</b> the same statistics fix as Iceberg. Written and tested.</li>
+<li><b>Sail:</b> the same statistics fix as Iceberg. <a href="https://github.com/lakehq/sail/pull/3374">Proposed</a>.</li>
 <li><b>Later, a standard blob type for code.</b> This needs an Iceberg proposal, a mailing-list discussion and a vote, so it cannot start as a pull request.</li></ul></div>
 <div><h2>What is not ready</h2><ul>
 <li>The runtime is one process that holds its inputs in memory.</li>
