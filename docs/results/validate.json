@@ -1,0 +1,35 @@
+{
+  "title": "Checks after publishing",
+  "steps": [
+    {
+      "claim": "A normal refresh passes the checks",
+      "ok": true,
+      "detail": "157 ms"
+    },
+    {
+      "claim": "A row added by hand after publishing is caught",
+      "ok": true,
+      "detail": "these rows were not written by the table's code"
+    },
+    {
+      "claim": "Undoing it brings back the last version built by the code",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "Wrong amounts pass every check before publishing, and are caught after",
+      "ok": true,
+      "detail": "revenue moved 481.5%, and the limit is 20%"
+    },
+    {
+      "claim": "One call brings back the good version, rows and code",
+      "ok": true,
+      "detail": "116 ms"
+    },
+    {
+      "claim": "The next scheduled run leaves it alone until someone releases it",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

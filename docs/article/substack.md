@@ -127,6 +127,40 @@ I tried three new versions of a sales table at once:
 There was no separate release step. The next scheduled run simply used version B's recipe, because that was now the
 one on the table.
 
+### Then check again once it's live
+
+Some mistakes get past every test. The recipe is fine, but the ingredients are bad. Or someone edits the table by hand
+a week later. So it helps to look a second time, after people are already using the numbers.
+
+![Before going live, a trial beside the real table asks what would change, and checks ask if it breaks a rule. After going live, the result is compared with last time and with the recipe. If it is fine it stays. If it is wrong it is undone and paused](before-after.png)
+
+I tried two bad days:
+
+- **A supplier sent prices in cents instead of euros.** Nothing looked broken, and every check before going live passed.
+  Afterwards, a simple rule noticed that revenue had jumped 481% when the limit was 20%.
+- **Someone added a row by hand.** The table's recipe never made that row, so it stood out straight away.
+
+Both times, one command brought back the last good version, rows and recipe. It also paused automatic updates, so the next
+scheduled run would not bring the mistake back. For now I run this second check myself. Making the timer do it is the
+next job.
+
+### What a team could get out of this
+
+I haven't measured these with a real team. They are what I would expect from the tests:
+
+- **Quiet mistakes get caught.** The dangerous number is not the one that crashes. It is the one that looks normal and is
+  wrong, like version A.
+- **Reviews get easier.** "This changes all 14 days" is easier to discuss than 40 lines of code.
+- **No second copy of everything.** The trial happens inside the real table, with the real data, where readers can't see
+  it.
+- **Trying things feels safer.** If undoing takes one step, people are less afraid to improve things.
+- **Bad data stays around for less time.** You find it at the next check, not when a customer calls.
+- **There is a trail.** Each version keeps its recipe and the exact data it used, so you can go back and see why a number
+  changed.
+
+Two limits. Each trial does the work again, so big tables cost more to test. And the comparison shows you *what* changed, not
+which answer is right. A person still decides that.
+
 ## Block 6: house rules
 
 Now the table can run code, so who is allowed to do what?
@@ -241,7 +275,7 @@ standard Iceberg REST catalog and MinIO as the S3-style store.
 - **Timer to finished table:** 1.6 to 3.3 seconds with new data, or 5.8 with another test running at the same time
 - **New file in storage to three published tables:** 3 to 6 seconds
 - **Undoing a bad release, rows and recipe:** 32 to 65 milliseconds for one table
-- **Checks:** 78, all passing
+- **Checks:** 84, all passing
 
 These numbers show that it works. They are not a speed contest.
 

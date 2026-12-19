@@ -9,6 +9,7 @@ Everything needed to continue is in this repo or in the pull requests below.
 | Product 1, table code on LakeSail | Works. 10 of 10 checks |
 | S3 starts a job, one bundle builds three tables | Works. 38 of 38 checks, comparing five separate records of each run |
 | Scheduled runs and A/B validation | Works. 12 of 12 checks. Also fired once from real cron |
+| Checks after publishing | Works. 6 of 6 checks. A separate step: `exectable/wake.py` does not call it yet |
 | Access rules on storage | Works. 6 of 6 checks. Covers files, not the catalog |
 | Product 2, table-side runtime | Works as a proof. 7 of 7 checks, plus 5 of 5 for the second site |
 | PyIceberg fix | Approved by a reviewer, not merged: [apache/iceberg-python#4936](https://github.com/apache/iceberg-python/pull/4936) |
@@ -30,6 +31,8 @@ docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.schedule_demo
 # Access rules for a viewer and a runner: 6 checks
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.access_demo
+# Checks after publishing: 6 checks
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.validate_demo
 # The S3 flow as a page: http://127.0.0.1:18091
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml --profile triggered up -d --build triggered
 # Product 1 as a page: http://127.0.0.1:18090

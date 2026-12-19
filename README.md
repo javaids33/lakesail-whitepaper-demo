@@ -59,6 +59,12 @@ Storage access rules for a viewer and a runner, with 6 checks:
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.access_demo
 ```
 
+Checks after publishing, with undo, in 6 checks:
+
+```bash
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.validate_demo
+```
+
 ## What is proven
 
 **Product 1**
@@ -74,6 +80,10 @@ docker compose -f deploy/compose.yaml --profile demo run --build --rm demo pytho
 - Candidate versions are built on branches from the same inputs as the live table, compared with it, then
   promoted or dropped. The next scheduled run uses the winner's code.
 - A candidate built before the latest refresh cannot be promoted.
+
+**Checks after publishing** ([`validate.py`](exectable/validate.py))
+- Rows added by hand, and a jump in a total that passed every gate, are caught on the live table. One call restores the
+  last good version and pauses refreshes. `wake.py` does not call this yet.
 
 **Access rules on storage** ([`access_demo.py`](exectable/access_demo.py))
 - With IAM-style policies on the local store, a viewer of one section can read and check its tables but not write.

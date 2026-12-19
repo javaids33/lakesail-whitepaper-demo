@@ -112,6 +112,14 @@ uses its code. This compares outputs. It does not split live traffic.
 
 ![Three candidate versions are built from the same orders. One changes all 14 days and is dropped, one gives identical rows and is promoted, and one fails its checks and is dropped](ab-validation.png)
 
+**Checks after publishing.** Gates look at one result before it is published. A second set of checks looks at the live
+version. It re-runs the attached code and compares every row, confirms that the code wrote the latest version, and compares a
+column's total with the previous version. The limits are part of the signed manifest. In the test, amounts sent in cents
+instead of euros passed every gate, and the comparison then caught a 481.5% jump in revenue. One call restored the last good
+version and put the table on hold. These checks are a separate step today. The scheduled runner does not call them yet.
+
+![Before going live, a trial beside the real table asks what would change, and checks ask if it breaks a rule. After going live, the result is compared with last time and with the recipe. If it is fine it stays. If it is wrong it is undone and paused](before-after.png)
+
 **Access.** Storage rules decide who can read, run and write. We tested two roles with IAM-style policies on the local
 store. A viewer of one section could read the rows and the code and re-run the code to check every row, but could not
 write. A runner for that section could refresh it. Both were refused in another section. The local catalog has no login,
@@ -174,7 +182,7 @@ To test the comparison itself, we altered the records in five ways, one at a tim
 | New data after a rollback | Rollback stays until someone releases it |
 | Three tables copied to a second site | They refresh there from the code they carry |
 
-In total 78 checks pass: 38 for the storage-triggered flow, 12 for scheduled runs and A/B validation, 6 for access, 10 for a single table on Sail, 7 for a
+In total 84 checks pass: 38 for the storage-triggered flow, 12 for scheduled runs and A/B validation, 6 for access, 6 for checks after publishing, 10 for a single table on Sail, 7 for a
 WebAssembly runtime and 5 for the second site.
 
 ### A bug found on the way
@@ -331,12 +339,13 @@ If those hold up, the next step is a standard blob type for table code, proposed
 ## Reproduce it
 
 You need Docker. The first command runs the 38 checks, and the second opens the same flow as a page at
-`http://127.0.0.1:18091`. The last two run the 12 checks for scheduled runs and A/B validation,
-and the 6 for access.
+`http://127.0.0.1:18091`. The last three run the 12 checks for scheduled runs and A/B
+validation, the 6 for access and the 6 for checks after publishing.
 
 ```bash
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2e
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml --profile triggered up -d --build triggered
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.schedule_demo
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.access_demo
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.validate_demo
 ```
