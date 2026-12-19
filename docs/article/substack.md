@@ -277,7 +277,7 @@ If AWS built this in, we would expect:
 - **Setup mostly disappears.** You would put a signed table in a bucket and approve what it may touch. There
   would be no pipeline to register and no servers to look after.
 - **Data gets fresher.** An hourly job can leave data up to an hour old. A refresh that starts when data
-  arrives does not wait for the clock. In our demo it took about 5 to 6 seconds from new file to three
+  arrives does not wait for the clock. In our demo it took about 3 to 6 seconds from new file to three
   published tables. On AWS it would depend on event delays and start-up times, which we have not measured.
 - **Connecting gets easier.** Any engine that reads Iceberg can read the table. Any team given the table gets its
   logic, its checks and its history too.
@@ -410,11 +410,11 @@ builds `clean_orders` (about 88,000 rows), `daily_revenue` (14 rows) and `order_
 
 **Measured:**
 
-- File lands in the bucket to three tables published: 4.8 to 6.0 seconds
+- File lands in the bucket to three tables published: 3.0 to 6.0 seconds
 - Work inside Sail for one run: 30 to 36 jobs and 58 to 64 tasks, all successful
 - Scheduled run with new data, from start to exit: 1.6 to 3.3 seconds
-- Rolling back all three tables, rows and code: 237 milliseconds
-- Rolling back a single table: 43 to 65 milliseconds, with no job re-run
+- Rolling back all three tables, rows and code: 237 to 289 milliseconds
+- Rolling back a single table: 32 to 65 milliseconds, with no job re-run
 
 **Checks:** 72 in total, all passing. 38 cover the flow started by S3, 12 scheduled runs and side-by-side versions, 10 a
 single table, 7 a WebAssembly version and 5 a copy of the tables moved to a second site. These numbers show that it works. They are not a benchmark.

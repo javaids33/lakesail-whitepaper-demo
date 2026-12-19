@@ -99,7 +99,7 @@ bundle.
 
 | Benefit | Evidence |
 | --- | --- |
-| Undo a bad release without re-running a job | Measured: one metadata commit, 37 to 65 ms on demo data |
+| Undo a bad release without re-running a job | Measured: one metadata commit, 32 to 65 ms on demo data |
 | Answer "what built this number?" from the table itself | Measured: old snapshots reproduce row for row after their input changed |
 | Move a table and keep it working | Measured: three tables refreshed at a second site |
 | Detect writes that bypass the code | Measured |

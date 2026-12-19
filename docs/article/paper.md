@@ -151,14 +151,14 @@ To test the comparison itself, we altered the records in five ways, one at a tim
 
 | Test | Result |
 | --- | --- |
-| File lands in the bucket, three tables published | 4.8 to 6.0 s |
+| File lands in the bucket, three tables published | 3.0 to 6.0 s |
 | Scheduled run with new data, start to exit | 1.6 to 3.3 s. 0.2 to 0.7 s of that starts Sail |
 | Scheduled run with nothing new | 1.1 to 1.2 s. Sail is not started |
 | Scheduled run for one section | Other sections unchanged |
 | Candidate that passes its gates but is wrong | The comparison shows all 14 rows changed |
 | Candidate built before the latest refresh | Promotion refused |
-| Roll back three tables, rows and code | 237 ms |
-| Roll back one table | 43 to 65 ms, no job re-run |
+| Roll back three tables, rows and code | 237 to 289 ms |
+| Roll back one table | 32 to 65 ms, no job re-run |
 | Re-run an old snapshot after its input changed | Every row matches |
 | One of three tables fails a gate | None of the three changes |
 | Job signed by an unknown key | Refused before it reaches Sail |

@@ -43,9 +43,9 @@ month's access.
 
 | Change | Result |
 | --- | --- |
-| Undoing a bad release | 1 metadata commit, 37 to 65 ms over several runs, no job re-run |
-| Undoing a bad release of three tables | One call, 3 commits, 237 ms |
-| From a file landing in S3 to three published tables | 4.8 to 6.0 s |
+| Undoing a bad release | 1 metadata commit, 32 to 65 ms over several runs, no job re-run |
+| Undoing a bad release of three tables | One call, 3 commits, 237 to 289 ms |
+| From a file landing in S3 to three published tables | 3.0 to 6.0 s |
 | Reproducing an old result after its input changed | Row for row |
 | Moving tables to a second site | 3 tables refreshed there from the code they carried |
 | Storage cost | About 220 KiB per refresh for a Rust transform. Hourly refreshes add about 2 GB per table per year if snapshots are never expired |
