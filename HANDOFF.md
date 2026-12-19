@@ -14,7 +14,7 @@ Everything needed to continue is in this repo or in the pull requests below.
 | PyIceberg fix | Approved by a reviewer, not merged: [apache/iceberg-python#4936](https://github.com/apache/iceberg-python/pull/4936) |
 | Sail fix | Open: [lakehq/sail#3374](https://github.com/lakehq/sail/pull/3374) |
 | Iceberg fix | Draft [apache/iceberg#19609](https://github.com/apache/iceberg/pull/19609). Read it fully before marking it ready |
-| Paper and Substack article | Written, in [`docs/article`](docs/article). The owner posts to Substack |
+| Paper and Substack article | Written, in [`docs/article`](docs/article). The article is [live on Substack](https://javas33.substack.com/p/your-table-should-know-how-to-rebuild) |
 | AWS version | An idea. No code |
 
 ## Run everything
