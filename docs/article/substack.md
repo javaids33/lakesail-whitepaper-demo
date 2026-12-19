@@ -1,17 +1,35 @@
-# Your table should know how to rebuild itself
+# Where Apache Iceberg should go next
 
-*A data lake that runs itself, explained one block at a time. No background needed.*
+*My opinion: a table should carry the code that made it and know how to rebuild itself. Explained one block at a time, no background needed.*
 
-Think about a cake someone left on your kitchen table. You can see it. You can eat it. But you have no idea how
-it was made.
+I think the next big step for Apache Iceberg is this: **a table should carry the code that made it.**
 
-That is how most company data works today. There is a table of numbers, and a dashboard that shows them. Ask what
-produced those numbers, and people start searching: a code folder somewhere, a timer in another system, a person
-who left last year.
+Iceberg is a free, shared way to store large tables, and many companies and tools already use it. It made tables easy to
+share and gave them a memory. I think the next level is a table that knows how to rebuild itself.
 
-I want the recipe to stay with the cake. And once the recipe is there, I think a lot more becomes possible.
+Today it can't. Think about a cake someone left on your kitchen table. You can see it. You can eat it. But you have no
+idea how it was made.
 
-I don't have a good name for the whole thing yet. So let me lay out the blocks, and we can build it together.
+Most company data works like that. There is a table of numbers, and a dashboard that shows them. Ask what produced those
+numbers, and people start searching: a code folder somewhere, a timer in another system, a person who left last year.
+
+I want the recipe to stay with the cake.
+
+## Why I think this is Iceberg's next step
+
+Iceberg has been heading this way for years:
+
+1. First it described **the data**: which files make up a table, and what it looked like before.
+2. Then it added ways to describe **saved queries** and **shared functions**, so different tools can use the same logic.
+3. Now its community is discussing **saved results that remember the query behind them**.
+
+The missing piece is the link between *this exact data* and *the exact code that made it*, whatever language that code is
+in. Once a table has that, a lot more becomes possible. It can refresh itself, test its own changes, undo its own mistakes
+and move somewhere new without losing its history.
+
+This is my opinion, not a plan from the Iceberg project. So I built a small version to see if it holds up.
+
+I don't have a good name for the whole thing yet. Let me lay out the blocks, and we can build it together.
 
 ![Seven blocks stacked up. From the bottom: a table with a memory, the recipe inside, something to open it, wake up run close, try before you swap, house rules, and at the top a lake that runs itself](blocks.png)
 
@@ -20,8 +38,8 @@ I don't have a good name for the whole thing yet. So let me lay out the blocks, 
 Companies keep huge amounts of data as plain files in cheap online storage. Amazon's version is called **S3**, and
 a storage area in it is called a **bucket**. A big collection of data kept this way is a **data lake**.
 
-Loose files are hard to work with, so people use **Apache Iceberg**. It is a free, shared way of organising files so
-they behave like one table. Many different tools can read the same Iceberg table.
+Loose files are hard to work with. **Apache Iceberg** organises them so they behave like one table, and many different
+tools can read it.
 
 Iceberg also remembers. Every time the table changes, it keeps a **snapshot**, like a save point in a game. If
 something goes wrong, you can go back.
@@ -246,10 +264,6 @@ not lose it. In short:
 - **Sail** must keep the recipe too. [My fix](https://github.com/lakehq/sail/pull/3374) is waiting for review. After
   that, a built-in "run this table" command would make it a true cook.
 - **Amazon** would have to make S3 Tables' automatic clean-up respect the recipe. Only Amazon can do that.
-
-I think this is a natural next step. Iceberg started by describing data. Now it also describes saved queries and shared
-functions, and its community is discussing results that remember the query behind them. The link between *this* data and
-*the exact code that made it* is the missing piece.
 
 The full list, file by file, is in
 [the paper](https://github.com/javaids33/lakesail-whitepaper-demo/blob/main/docs/article/paper.md).
