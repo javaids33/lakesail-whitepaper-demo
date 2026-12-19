@@ -7,6 +7,7 @@ S3_ENDPOINT = os.environ.get("EXT_S3_ENDPOINT", "http://127.0.0.1:19000")
 SAIL_REMOTE = os.environ.get("EXT_SAIL_REMOTE", "sc://127.0.0.1:15051")
 ACCESS_KEY = os.environ.get("AWS_ACCESS_KEY_ID", "admin")
 SECRET_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "password")
+SESSION_TOKEN = os.environ.get("AWS_SESSION_TOKEN")  # set when a role is assumed
 REGION = os.environ.get("AWS_REGION", "us-east-1")
 
 
@@ -16,6 +17,7 @@ def s3fs_client():
     return s3fs.S3FileSystem(
         key=ACCESS_KEY,
         secret=SECRET_KEY,
+        token=SESSION_TOKEN,
         client_kwargs={"endpoint_url": S3_ENDPOINT, "region_name": REGION},
     )
 
@@ -32,6 +34,7 @@ def load_catalog(uri: str = CATALOG_URI):
             "s3.access-key-id": ACCESS_KEY,
             "s3.secret-access-key": SECRET_KEY,
             "s3.region": REGION,
+            **({"s3.session-token": SESSION_TOKEN} if SESSION_TOKEN else {}),
         },
     )
 

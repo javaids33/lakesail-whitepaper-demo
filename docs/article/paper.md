@@ -112,6 +112,13 @@ uses its code. This compares outputs. It does not split live traffic.
 
 ![Three candidate versions are built from the same orders. One changes all 14 days and is dropped, one gives identical rows and is promoted, and one fails its checks and is dropped](ab-validation.png)
 
+**Access.** Storage rules decide who can read, run and write. We tested two roles with IAM-style policies on the local
+store. A viewer of one section could read the rows and the code and re-run the code to check every row, but could not
+write. A runner for that section could refresh it. Both were refused in another section. The local catalog has no login,
+so this covers the files and not the catalog.
+
+![A viewer can read the rows and recipe in the sales section but cannot change anything. A runner can read and refresh the sales section. Both are refused in the operations section](access.png)
+
 ## Test setup
 
 | Part | Used |
@@ -152,7 +159,7 @@ To test the comparison itself, we altered the records in five ways, one at a tim
 | Test | Result |
 | --- | --- |
 | File lands in the bucket, three tables published | 3.0 to 6.0 s |
-| Scheduled run with new data, start to exit | 1.6 to 3.3 s. 0.2 to 0.7 s of that starts Sail |
+| Scheduled run with new data, start to exit | 1.6 to 3.3 s, or 5.8 s with another test running. 0.2 to 0.7 s of that starts Sail |
 | Scheduled run with nothing new | 1.1 to 1.2 s. Sail is not started |
 | Scheduled run for one section | Other sections unchanged |
 | Candidate that passes its gates but is wrong | The comparison shows all 14 rows changed |
@@ -167,7 +174,7 @@ To test the comparison itself, we altered the records in five ways, one at a tim
 | New data after a rollback | Rollback stays until someone releases it |
 | Three tables copied to a second site | They refresh there from the code they carry |
 
-In total 72 checks pass: 38 for the storage-triggered flow, 12 for scheduled runs and A/B validation, 10 for a single table on Sail, 7 for a
+In total 78 checks pass: 38 for the storage-triggered flow, 12 for scheduled runs and A/B validation, 6 for access, 10 for a single table on Sail, 7 for a
 WebAssembly runtime and 5 for the second site.
 
 ### A bug found on the way
@@ -202,7 +209,7 @@ LakeSail's roadmap.
 | Run on a schedule | cron | EventBridge Scheduler |
 | Run the code | Sail | Lambda, or containers for larger jobs |
 | Vouch for the code | A throwaway key | KMS |
-| Decide what it may touch | Not built | IAM roles and Lake Formation |
+| Decide what it may touch | IAM-style policies on the store | IAM roles and Lake Formation |
 | Prove what happened | The store's audit log | CloudTrail |
 
 ![On AWS, a schedule or a commit would start a dispatcher that reads the code from the table, checks it, and starts a Lambda that commits rows and code together](aws-idea.png)
@@ -215,6 +222,18 @@ schedule:
 Sail inside a Lambda has not been tried. Lambda allows
 [30 minutes and 10 GB of memory](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html), so larger
 tables would need containers.
+
+Access could then be handled by AWS itself, instead of by a separate policy engine. IAM can limit a role to
+[a namespace or a table](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-setting-up.html). Four
+details from the AWS documentation shape the design:
+
+- `s3tables:GetTableData` covers all of a table's files, so whoever can read the files can read the code. A bundle
+  must never hold secrets.
+- There is no condition key for a branch. A role that can write a trial branch can also move `main`, so developers
+  should hand in signed bundles and only the runner should write.
+- [A user-defined branch stops snapshot management](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-maintenance.html)
+  for the whole table, so trial branches must be short-lived.
+- Column and row filters need Lake Formation, and only engines it trusts can apply them.
 
 If AWS adopted this, scheduling, compute, access and audit would attach to the table instead of to a
 pipeline beside it. S3 Tables would then be a place to run and manage Iceberg tables, not only to store
@@ -312,10 +331,12 @@ If those hold up, the next step is a standard blob type for table code, proposed
 ## Reproduce it
 
 You need Docker. The first command runs the 38 checks, and the second opens the same flow as a page at
-`http://127.0.0.1:18091`. The third runs the 12 checks for scheduled runs and A/B validation.
+`http://127.0.0.1:18091`. The last two run the 12 checks for scheduled runs and A/B validation,
+and the 6 for access.
 
 ```bash
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2e
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml --profile triggered up -d --build triggered
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.schedule_demo
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.access_demo
 ```

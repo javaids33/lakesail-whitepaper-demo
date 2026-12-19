@@ -56,12 +56,13 @@ def own_sail():
         server.stop()
 
 
-def stale_sql(catalog: Catalog, trusted: set[str], section: str) -> list[tuple[Bundle, dict]]:
-    found = []
+def stale_sql(catalog: Catalog, trusted: set[str], section: str) -> tuple[list[tuple[Bundle, dict]], bool]:
+    """The stale tables, and whether every table could be read."""
+    found, ok = [], True
     for identifier in catalog.list_tables(section):
         name = ".".join(identifier)
-        table = catalog.load_table(identifier)
         try:
+            table = catalog.load_table(identifier)
             code = tc.find(table)
             if code.properties["kind"] != "sql" or table.properties.get(tc.HOLD) == "true":
                 continue
@@ -71,17 +72,20 @@ def stale_sql(catalog: Catalog, trusted: set[str], section: str) -> list[tuple[B
         except UntrustedBundle as exc:
             say("refused", table=name, reason=str(exc))
             continue
+        except Exception as exc:  # for example, this role may not read the table
+            ok = False
+            say("failed", table=name, reason=f"{type(exc).__name__}: {exc}".splitlines()[0][:300])
+            continue
         if bundle.targets != [name]:
             say("skipped", table=name, reason=f"this code builds {', '.join(bundle.targets)}")
         elif pin_inputs(catalog, bundle) != read_pins(code.properties):
             found.append((bundle, code.properties))
-    return found
+    return found, ok
 
 
 def wake(catalog: Catalog, trusted: set[str], section: str) -> bool:
     """Returns False if a table could not be refreshed. It then keeps its previous version."""
-    ok = True
-    stale = stale_sql(catalog, trusted, section)
+    stale, ok = stale_sql(catalog, trusted, section)
     if stale:
         started = time.perf_counter()
         with own_sail() as spark:

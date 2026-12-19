@@ -9,6 +9,7 @@ Everything needed to continue is in this repo or in the pull requests below.
 | Product 1, table code on LakeSail | Works. 10 of 10 checks |
 | S3 starts a job, one bundle builds three tables | Works. 38 of 38 checks, comparing five separate records of each run |
 | Scheduled runs and A/B validation | Works. 12 of 12 checks. Also fired once from real cron |
+| Access rules on storage | Works. 6 of 6 checks. Covers files, not the catalog |
 | Product 2, table-side runtime | Works as a proof. 7 of 7 checks, plus 5 of 5 for the second site |
 | PyIceberg fix | Approved by a reviewer, not merged: [apache/iceberg-python#4936](https://github.com/apache/iceberg-python/pull/4936) |
 | Sail fix | Open: [lakehq/sail#3374](https://github.com/lakehq/sail/pull/3374) |
@@ -27,6 +28,8 @@ docker compose -f deploy/compose.yaml --profile demo run --build --rm demo
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml run --build --rm e2e
 # Scheduled runs and A/B validation: 12 checks
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.schedule_demo
+# Access rules for a viewer and a runner: 6 checks
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.access_demo
 # The S3 flow as a page: http://127.0.0.1:18091
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml --profile triggered up -d --build triggered
 # Product 1 as a page: http://127.0.0.1:18090
@@ -48,6 +51,8 @@ them. Without `--no-deps`, Compose puts them back.
 ## Things that cost time to find out
 
 - Sail fills `system.execution` only with `SAIL_MODE=local-cluster`.
+- On S3 Tables, any user-defined branch stops snapshot clean-up for that table. Drop trial branches.
+- IAM for S3 Tables has no condition for a branch, so it cannot stop a branch writer from moving `main`.
 - The catalog is called `lake`, so a namespace must not be. Sail then reports an empty namespace.
 
 ## Not tested yet

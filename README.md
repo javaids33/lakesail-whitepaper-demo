@@ -53,6 +53,12 @@ Scheduled runs and A/B validation, with 12 checks:
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.schedule_demo
 ```
 
+Storage access rules for a viewer and a runner, with 6 checks:
+
+```bash
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.access_demo
+```
+
 ## What is proven
 
 **Product 1**
@@ -68,6 +74,10 @@ docker compose -f deploy/compose.yaml --profile demo run --build --rm demo pytho
 - Candidate versions are built on branches from the same inputs as the live table, compared with it, then
   promoted or dropped. The next scheduled run uses the winner's code.
 - A candidate built before the latest refresh cannot be promoted.
+
+**Access rules on storage** ([`access_demo.py`](exectable/access_demo.py))
+- With IAM-style policies on the local store, a viewer of one section can read and check its tables but not write.
+  A runner can refresh only its own section. The local catalog has no login, so this covers files only.
 
 **Started by S3, one bundle for three tables**
 - A signed file lands in a bucket, and the storage event starts a run on Sail. All three tables are built

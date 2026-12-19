@@ -1,0 +1,35 @@
+{
+  "title": "Access rules on storage decide who can read, run and write",
+  "steps": [
+    {
+      "claim": "A sales viewer reads the rows and the code, and can re-run it to check every row",
+      "ok": true,
+      "detail": "rows 14 version 1.0.0 same True"
+    },
+    {
+      "claim": "The same viewer cannot read the operations section",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "The viewer cannot write to the table",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "The viewer cannot refresh it either",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "The sales runner cannot run the operations section",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "claim": "The sales runner refreshes the sales section",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}
