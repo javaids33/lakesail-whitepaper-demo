@@ -1,0 +1,15 @@
+{
+  "name": "polyglot_anomalies_python_v1",
+  "version": "1.0.0-py",
+  "kind": "exec",
+  "runtime": "python",
+  "protocol": "arrow",
+  "entrypoint": "transform.py",
+  "target": "story.anomalies",
+  "schedule": "cron(*/5 * * * ? *)",
+  "inputs": {"readings": "story.readings"},
+  "gates": [
+    {"check": "unique", "column": "reading_id"},
+    {"check": "not_null", "column": "value"}
+  ]
+}

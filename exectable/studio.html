@@ -3,252 +3,288 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Executable Iceberg Tables — Full-Stack Control Plane</title>
+<title>Executable Iceberg Tables — End-to-End Story Control Plane</title>
 <style>
 :root{
-  --bg:#0b0f17;--panel:#121826;--panel2:#172033;--border:#25324a;--ink:#eef3fb;--muted:#8fa3c4;
-  --accent:#38bdf8;--green:#34d399;--amber:#fbbf24;--red:#f87171;--purple:#a78bfa;--yellow:#fde047;
+  --bg:#090d16;--panel:#111827;--panel2:#182235;--border:#26344d;--ink:#f1f5f9;--muted:#94a3b8;
+  --accent:#38bdf8;--green:#34d399;--amber:#fbbf24;--red:#f87171;--purple:#c084fc;--yellow:#fde047;
   --mono:ui-monospace,"JetBrains Mono","Cascadia Code",Consolas,monospace;
   --sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
 }
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:400 13.5px/1.45 var(--sans);overflow-x:hidden}
-header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--border)}
-.brand h1{margin:0;font-size:18px;font-weight:700;letter-spacing:-0.01em;display:flex;align-items:center;gap:10px}
-.brand h1 .dot{width:10px;height:10px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
-.brand p{margin:2px 0 0;color:var(--muted);font-size:12px}
-.pills{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.pill{font:500 11.5px/1 var(--mono);padding:6px 10px;border-radius:999px;background:var(--panel2);border:1px solid var(--border);color:var(--ink)}
-.pill b{color:var(--green)}
-.pill.cyan b{color:var(--accent)}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 13px/1.42 var(--sans);overflow:hidden}
+header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--border)}
+.brand h1{margin:0;font-size:17px;font-weight:700;display:flex;align-items:center;gap:9px}
+.brand h1 .dot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
+.brand p{margin:1px 0 0;color:var(--muted);font-size:11.5px}
+.pills{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.pill{font:600 11px/1 var(--mono);padding:5px 9px;border-radius:999px;background:var(--panel2);border:1px solid var(--border)}
+.pill b{color:var(--green)} .pill.cyan b{color:var(--accent)}
 
-.controls{display:flex;flex-wrap:wrap;gap:8px;padding:10px 20px;background:#0e1420;border-bottom:1px solid var(--border);align-items:center}
-button{font:600 12.5px/1 var(--sans);padding:9px 13px;border-radius:7px;border:1px solid var(--border);background:var(--panel2);color:var(--ink);cursor:pointer;transition:all .15s}
-button:hover:not(:disabled){border-color:var(--accent);background:#1c2940;transform:translateY(-1px)}
-button:disabled{opacity:.38;cursor:not-allowed}
-button.primary{background:#0ea5e9;border-color:#38bdf8;color:#05101c}
-button.primary:hover:not(:disabled){background:#38bdf8}
-button.warn{border-color:#f59e0b66;color:var(--amber)}
+.controls{display:flex;flex-wrap:wrap;gap:6px;padding:8px 18px;background:#0d1320;border-bottom:1px solid var(--border);align-items:center}
+button{font:600 11.5px/1 var(--sans);padding:8px 11px;border-radius:6px;border:1px solid var(--border);background:var(--panel2);color:var(--ink);cursor:pointer;transition:all .15s}
+button:hover:not(:disabled){border-color:var(--accent);background:#1e2c45}
+button:disabled{opacity:.35;cursor:not-allowed}
+button.primary{background:#0284c7;border-color:#38bdf8;color:#fff}
+button.warn{border-color:#f59e0b88;color:var(--amber)}
+button.danger{background:#7f1d1d;border-color:#f87171;color:#fff}
 button.poly{background:linear-gradient(135deg,#6366f1,#0ea5e9);border-color:#818cf8;color:#fff}
-button.sm{padding:4px 9px;font-size:11px;border-radius:5px}
+button.ok{background:#059669;border-color:#34d399;color:#fff}
 .spacer{flex:1}
 
-.banner{display:flex;align-items:center;gap:14px;padding:10px 20px;background:linear-gradient(90deg,#111d32,#151c2c);border-bottom:1px solid var(--border)}
-.banner .tag{font:700 11px/1 var(--mono);text-transform:uppercase;padding:5px 8px;border-radius:5px;background:var(--yellow);color:#111;white-space:nowrap}
-.banner #said{font-size:13.5px;font-weight:500;color:#fff;flex:1}
-.banner #chapter{font:600 12px/1 var(--mono);color:var(--accent);white-space:nowrap}
+.narration{display:flex;align-items:center;gap:12px;padding:9px 18px;background:linear-gradient(90deg,#12223d,#161d2f);border-bottom:2px solid #1e3a5f}
+.narration .badge-scene{font:800 11px/1 var(--mono);padding:5px 9px;border-radius:5px;background:var(--yellow);color:#0f172a;white-space:nowrap}
+.narration #said{font-size:13.5px;font-weight:600;color:#fff;flex:1}
 
-.pipeline-wrap{padding:10px 20px 6px;background:var(--bg)}
-.pipeline{width:100%;height:96px;display:block}
-.node rect{fill:var(--panel);stroke:var(--border);stroke-width:1.5;rx:9;transition:all .25s}
+.pipe-wrap{padding:7px 18px 4px;background:var(--bg)}
+.pipe{width:100%;height:74px;display:block}
+.node rect{fill:var(--panel);stroke:var(--border);stroke-width:1.5;rx:8;transition:all .25s}
 .node.active rect{fill:#13253e;stroke:var(--accent);stroke-width:2.5;filter:drop-shadow(0 0 8px #38bdf866)}
 .node.active.s3 rect{stroke:var(--green);filter:drop-shadow(0 0 8px #34d39966)}
 .node.active.branch rect{stroke:var(--yellow);filter:drop-shadow(0 0 8px #fde04766)}
-.node.active.exec rect{stroke:var(--purple);filter:drop-shadow(0 0 8px #a78bfa66)}
-.node text.t{fill:var(--ink);font:700 12.5px var(--sans)}
-.node text.s{fill:var(--muted);font:500 10.5px var(--mono)}
+.node.active.exec rect{stroke:var(--purple);filter:drop-shadow(0 0 8px #c084fc66)}
+.node text.t{fill:var(--ink);font:700 12px var(--sans)}
+.node text.s{fill:var(--muted);font:500 10px var(--mono)}
 .edge{stroke:#334766;stroke-width:2;fill:none}
 .edge.active{stroke:var(--accent);stroke-width:2.5;stroke-dasharray:6 4;animation:flow 1s linear infinite}
 @keyframes flow{to{stroke-dashoffset:-20}}
 
-.grid{display:grid;grid-template-columns:1.1fr 1.25fr 1fr;gap:12px;padding:8px 20px 18px;align-items:start}
-.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:hidden}
-.card-h{display:flex;align-items:center;justify-content:space-between;padding:9px 13px;background:var(--panel2);border-bottom:1px solid var(--border)}
-.card-h h2{margin:0;font-size:13px;font-weight:700;letter-spacing:.01em;display:flex;align-items:center;gap:8px}
-.card-h small{font:500 11px var(--mono);color:var(--muted)}
-.card-b{padding:10px 13px}
-.stack{display:flex;flex-direction:column;gap:12px}
+.grid{display:grid;grid-template-columns:1.05fr 1.25fr 1.05fr;gap:10px;padding:6px 18px 12px;height:calc(100vh - 235px)}
+.col{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:hidden}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:9px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.card.grow{flex:1}
+.card-h{display:flex;align-items:center;justify-content:space-between;padding:7px 11px;background:var(--panel2);border-bottom:1px solid var(--border);flex-shrink:0}
+.card-h h2{margin:0;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.03em}
+.card-h small{font:500 10.5px var(--mono);color:var(--muted)}
+.card-b{padding:8px 11px;overflow-y:auto;flex:1;min-height:0}
 
-.snap-list{display:flex;flex-direction:column;gap:8px;max-height:370px;overflow-y:auto}
-.snap{position:relative;padding:9px 11px 9px 22px;border:1px solid var(--border);border-radius:8px;background:#0e1523}
-.snap::before{content:"";position:absolute;left:9px;top:14px;width:7px;height:7px;border-radius:50%;background:var(--muted)}
-.snap.main{border-color:var(--yellow);background:#1b1f14}
+.snaps{display:flex;flex-direction:column;gap:6px}
+.snap{position:relative;padding:7px 9px 7px 19px;border:1px solid var(--border);border-radius:7px;background:#0d1422}
+.snap::before{content:"";position:absolute;left:7px;top:12px;width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.snap.main{border-color:var(--yellow);background:#1b2013}
 .snap.main::before{background:var(--yellow);box-shadow:0 0 8px var(--yellow)}
-.snap.branch{border-color:var(--accent);background:#101d30}
+.snap.branch{border-color:var(--accent);background:#101d31}
 .snap.branch::before{background:var(--accent)}
-.snap.bad{border-color:var(--red)}
+.snap.bad{border-color:var(--red);background:#251015}
 .snap.bad::before{background:var(--red)}
-.snap-top{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
-.badge{font:700 10.5px/1 var(--mono);padding:3px 7px;border-radius:4px;display:inline-block}
-.b-main{background:var(--yellow);color:#111}
-.b-branch{background:#1d4ed8;color:#e0f2fe}
-.b-ver{background:#1e293b;color:var(--green);border:1px solid #34d39955}
-.b-kind{background:#2e1065;color:#ddd6fe;border:1px solid #a78bfa55}
-.b-fail{background:#450a0a;color:#fecaca;border:1px solid #f8717166}
-.snap-metric{font-size:16px;font-weight:700;margin:4px 0 2px}
-.snap-meta{font:11px/1.4 var(--mono);color:var(--muted)}
-.snap-acts{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
+.snap-top{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
+.tag{font:700 10px/1 var(--mono);padding:3px 6px;border-radius:4px;display:inline-block}
+.t-main{background:var(--yellow);color:#111}
+.t-br{background:#1d4ed8;color:#e0f2fe}
+.t-ver{background:#064e3b;color:#6ee7b7}
+.t-rt{background:#3b0764;color:#e9d5ff}
+.t-bad{background:#7f1d1d;color:#fecaca}
+.snap-sub{font:10.5px/1.35 var(--mono);color:var(--muted);margin-top:3px}
 
-.cron-box{display:grid;grid-template-columns:1fr 1fr;gap:8px;font:11.5px/1.45 var(--mono)}
-.cron-kv{background:#0d1320;border:1px solid var(--border);border-radius:6px;padding:7px 9px}
-.cron-kv small{display:block;color:var(--muted);font-size:10px;text-transform:uppercase;margin-bottom:2px}
-.cron-kv b{color:var(--accent);word-break:break-all}
-.cron-kv b.ok{color:var(--green)}
+.kv-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;font:11px/1.35 var(--mono)}
+.kv{background:#0c121f;border:1px solid var(--border);border-radius:5px;padding:6px 8px}
+.kv small{display:block;color:var(--muted);font-size:9.5px;text-transform:uppercase;margin-bottom:2px}
+.kv b{color:var(--accent);word-break:break-all}
+.kv b.ok{color:var(--green)} .kv b.yw{color:var(--yellow)}
 
-table{width:100%;border-collapse:collapse;font:11.5px/1.35 var(--mono)}
-th,td{text-align:left;padding:6px 7px;border-bottom:1px solid #1e293b;vertical-align:top}
-th{color:var(--muted);font-weight:600;font-size:10.5px;text-transform:uppercase}
-.ok-pill{color:var(--green);font-weight:700}
-.warn-pill{color:var(--amber);font-weight:700}
+table{width:100%;border-collapse:collapse;font:11px/1.32 var(--mono)}
+th,td{text-align:left;padding:5px 6px;border-bottom:1px solid #1e293b}
+th{color:var(--muted);font-weight:700;font-size:10px;text-transform:uppercase;background:#0d1422;position:sticky;top:0}
+.col-new{color:var(--yellow);font-weight:800}
+.ok-txt{color:var(--green);font-weight:700}
 
-.trace{max-height:290px;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
-.ev{display:grid;grid-template-columns:82px 76px 1fr auto;gap:8px;align-items:baseline;padding:5px 7px;border-radius:5px;background:#0d1320;font:11.5px/1.35 var(--mono)}
+.s3-sec{margin-bottom:8px}
+.s3-lbl{font:700 10px/1 var(--mono);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px;display:flex;align-items:center;gap:6px}
+.s3-lbl.pull{color:var(--accent)} .s3-lbl.put{color:var(--green)}
+.s3-item{display:flex;justify-content:space-between;gap:6px;padding:4px 7px;border-radius:4px;margin-bottom:3px;font:10.5px/1.3 var(--mono);background:#0c121f;border-left:3px solid var(--border)}
+.s3-item.pull{border-left-color:var(--accent);background:#0d1b2e}
+.s3-item.put{border-left-color:var(--green);background:#07291f}
+.s3-item .role{color:var(--yellow);font-weight:700;white-space:nowrap}
+.s3-item .path{overflow-wrap:anywhere;flex:1}
+
+.trace{display:flex;flex-direction:column;gap:4px}
+.ev{display:grid;grid-template-columns:76px 72px 1fr auto;gap:7px;align-items:baseline;padding:4px 6px;border-radius:5px;background:#0c121f;font:10.5px/1.32 var(--mono)}
 .ev .tm{color:var(--muted)}
-.ev .ly{font-weight:700;font-size:10.5px;padding:2px 5px;border-radius:4px;text-align:center}
-.ly-UI{background:#1e293b;color:#e2e8f0}
-.ly-CRON{background:#3b1f0b;color:var(--amber)}
-.ly-CATALOG{background:#172554;color:#93c5fd}
-.ly-SAIL{background:#083344;color:#67e8f9}
-.ly-EXECUTOR{background:#2e1065;color:#d8b4fe}
-.ly-BRANCH{background:#422006;color:var(--yellow)}
+.ev .ly{font-weight:700;font-size:9.5px;padding:2px 5px;border-radius:4px;text-align:center}
+.ly-UI{background:#1e293b;color:#e2e8f0} .ly-CRON{background:#451a03;color:var(--amber)}
+.ly-CATALOG{background:#172554;color:#93c5fd} .ly-SAIL{background:#083344;color:#67e8f9}
+.ly-EXECUTOR{background:#3b0764;color:#e9d5ff} .ly-BRANCH{background:#422006;color:var(--yellow)}
 .ly-S3{background:#064e3b;color:#6ee7b7}
-.ev .ms{color:var(--muted);font-size:10.5px}
 
-.s3-list{max-height:245px;overflow-y:auto;display:flex;flex-direction:column;gap:3px;font:11px/1.35 var(--mono)}
-.s3-row{display:flex;justify-content:space-between;gap:8px;padding:4px 7px;border-radius:4px;background:#0d1320}
-.s3-row.new{background:#063829;border:1px solid #34d39977}
-.s3-row .k-puffin{color:var(--yellow);font-weight:700}
-.s3-row .k-metadata{color:var(--accent)}
-.s3-row .k-parquet{color:#cbd5e1}
-.s3-row .k-manifest{color:var(--muted)}
+pre.src{margin:6px 0 0;padding:7px 8px;border-radius:5px;background:#070a12;border:1px solid var(--border);font:10.5px/1.4 var(--mono);color:#cbd5e1;max-height:110px;overflow:auto;white-space:pre-wrap}
 
-pre.code{margin:6px 0 0;padding:8px 10px;border-radius:6px;background:#090d16;border:1px solid var(--border);font:11px/1.45 var(--mono);color:#cbd5e1;max-height:175px;overflow:auto;white-space:pre-wrap;word-break:break-word}
-.tabs{display:flex;gap:6px}
-.tab{font:600 11px var(--mono);padding:4px 8px;border-radius:5px;border:1px solid var(--border);background:transparent;color:var(--muted)}
-.tab.on{background:var(--accent);color:#061221;border-color:var(--accent)}
+/* Interactive Schema-Change & Validation Approval Modal */
+.modal-bg{position:fixed;inset:0;background:rgba(5,9,18,.82);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;z-index:50;padding:24px}
+.modal-bg.open{display:flex}
+.modal{width:min(1180px,95vw);background:#111827;border:2px solid var(--yellow);border-radius:12px;box-shadow:0 24px 70px rgba(0,0,0,.7);overflow:hidden}
+.modal-h{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;background:#1d2415;border-bottom:1px solid #fde04755}
+.modal-h h2{margin:0;font-size:17px;color:var(--yellow);display:flex;align-items:center;gap:10px}
+.modal-b{padding:16px 20px}
+.diff-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:14px}
+.diff-box{background:#0b1120;border:1px solid var(--border);border-radius:8px;padding:10px 13px;font:12px/1.4 var(--mono)}
+.diff-box small{display:block;color:var(--muted);font-size:10px;text-transform:uppercase;margin-bottom:4px}
+.diff-box b{font-size:14px;color:#fff}
+.diff-box b.chg{color:var(--yellow)}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.cmp-pane{background:#0b1120;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.cmp-pane.after{border-color:var(--green)}
+.cmp-h{padding:8px 12px;background:#162033;font:700 12px var(--mono);display:flex;justify-content:space-between}
+.cmp-pane.after .cmp-h{background:#092a22;color:var(--green)}
+.modal-f{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;background:#0d1320;border-top:1px solid var(--border)}
+.modal-f p{margin:0;color:var(--muted);font-size:13px}
+.modal-f .btns{display:flex;gap:10px}
+.modal-f button{padding:10px 18px;font-size:13px}
+
+/* Full-screen Chapter Card Overlay (used smoothly during guided walkthrough / video recording) */
+.card-overlay{position:fixed;inset:0;background:rgba(7,11,20,.93);display:none;align-items:center;justify-content:center;z-index:60}
+.card-overlay.open{display:flex}
+.card-box{max-width:920px;padding:42px 52px;border-radius:16px;border:2px solid var(--accent);background:linear-gradient(145deg,#0f1a2e,#111827);box-shadow:0 30px 90px rgba(0,0,0,.75)}
+.card-box .kicker{font:800 13px/1 var(--mono);color:var(--yellow);letter-spacing:.08em;text-transform:uppercase;margin-bottom:14px}
+.card-box h1{margin:0 0 14px;font-size:34px;line-height:1.15;color:#fff}
+.card-box p{margin:0;font-size:18px;line-height:1.5;color:#cbd5e1}
+.card-box .watch{margin-top:20px;padding-top:16px;border-top:1px solid var(--border);font:500 14px/1.5 var(--mono);color:var(--accent)}
 </style>
 </head>
 <body>
 <header>
   <div class="brand">
-    <h1><span class="dot"></span>Executable Iceberg Tables &mdash; Full-Stack Control Plane</h1>
-    <p>Signed code &amp; cron schedules inside Puffin blobs &middot; Git-style Iceberg branches &middot; LakeSail SQL + Language-Agnostic Executor</p>
+    <h1><span class="dot"></span>Executable Iceberg Tables &mdash; Live End-to-End Control Plane</h1>
+    <p>Table carries signed code + cron schedule in S3 Puffin .stats &middot; LakeSail SQL + 5-Language Sandbox &middot; Git-Style Iceberg Branches</p>
   </div>
-  <div class="pills" id="pills">
+  <div class="pills">
     <span class="pill">MinIO S3 <b>LIVE</b></span>
     <span class="pill">Iceberg REST <b>LIVE</b></span>
     <span class="pill cyan">LakeSail Jobs <b id="sail-jobs">0</b></span>
-    <span class="pill">Orders <b id="orders-n">0</b></span>
+    <span class="pill">Readings <b id="readings-n">0</b></span>
   </div>
 </header>
 
 <div class="controls" id="ctl">
-  <button class="primary" data-go='{"action":"release","version":"1.0.0"}' data-ch="CHAPTER 1 &middot; WAP RELEASE">1. Release SQL v1.0.0</button>
-  <button class="warn" data-go='{"action":"release","version":"1.1.0"}' data-ch="CHAPTER 2 &middot; BAD RELEASE">2. Bad Release v1.1.0</button>
-  <button data-go='{"action":"release","version":"1.2.0"}' data-ch="CHAPTER 3 &middot; GATE BLOCKED ON BRANCH">3. Broken Gate v1.2.0</button>
-  <button data-go='{"action":"ab_trial"}' data-ch="CHAPTER 4 &middot; GIT-STYLE A/B BRANCHES">4. A/B Trial Branches</button>
-  <button data-go='{"action":"cron_tick","append_orders":true}' data-ch="CHAPTER 5 &middot; CRON MATERIALIZED VIEW REFRESH">5. Cron Tick + 5k Orders</button>
-  <button class="poly" data-go='{"action":"polyglot"}' data-ch="CHAPTER 6 &middot; 5-LANGUAGE AGNOSTIC EXECUTOR">6. Run All 5 Languages (SQL &middot; Rust &middot; Py &middot; Node &middot; Bash)</button>
+  <button class="primary" data-go='{"action":"deploy_v1"}'>1. Deploy v1.0.0 (Python)</button>
+  <button data-go='{"action":"cron_refresh","append_data":true}'>2. Cron Tick + 400 Readings</button>
+  <button class="warn" data-go='{"action":"bad_release"}'>3. Broken SQL Gate Fail</button>
+  <button class="primary" data-go='{"action":"propose_v2"}'>4. A/B Upgrade -> Rust-WASM v2.0 (+col)</button>
+  <button class="poly" data-go='{"action":"polyglot"}'>5. Verify All 5 Languages</button>
+  <button class="danger" id="btn-revert" data-go='{"action":"incident_rollback"}'>6. Incident Rollback -> v1.0.0-py</button>
+  <button class="ok" data-go='{"action":"cron_refresh","append_data":true}'>7. Post-Rollback Cron (Python Runs!)</button>
   <span class="spacer"></span>
-  <button data-go='{"action":"reset"}' data-ch="RESET">Reset Stack</button>
+  <button data-go='{"action":"reset"}'>Reset</button>
 </div>
 
-<div class="banner">
-  <span class="tag" id="chapter">LIVE STACK</span>
-  <div id="said">Connecting to LakeSail, Iceberg REST, and MinIO S3&hellip;</div>
+<div class="narration">
+  <span class="badge-scene" id="scene-badge">READY</span>
+  <div id="said">Connecting to live Docker stack&hellip;</div>
 </div>
 
-<div class="pipeline-wrap">
-  <svg class="pipeline" viewBox="0 0 1440 96" id="pipe">
+<div class="pipe-wrap">
+  <svg class="pipe" viewBox="0 0 1440 74">
     <defs>
-      <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-        <path d="M0 0L10 5L0 10z" fill="#64748b"/>
-      </marker>
-      <marker id="arr-on" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-        <path d="M0 0L10 5L0 10z" fill="#38bdf8"/>
-      </marker>
+      <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+      <marker id="arr-on" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#38bdf8"/></marker>
     </defs>
-    <g id="edges">
-      <path id="e1" class="edge" d="M210 48 H252" marker-end="url(#arr)"/>
-      <path id="e2" class="edge" d="M452 48 H494" marker-end="url(#arr)"/>
-      <path id="e3" class="edge" d="M694 48 H736" marker-end="url(#arr)"/>
-      <path id="e4" class="edge" d="M936 48 H978" marker-end="url(#arr)"/>
-      <path id="e5" class="edge" d="M1178 48 H1220" marker-end="url(#arr)"/>
-    </g>
-    <g class="node" id="n-UI" transform="translate(10,12)"><rect width="200" height="72"/><text class="t" x="14" y="28">1. UI / Cron / S3 Event</text><text class="s" x="14" y="47">cron(*/5 * * * ? *)</text><text class="s" x="14" y="62">AWS EventBridge Ready</text></g>
-    <g class="node" id="n-CATALOG" transform="translate(252,12)"><rect width="200" height="72"/><text class="t" x="14" y="28">2. Iceberg REST Catalog</text><text class="s" x="14" y="47">Pin inputs &amp; verify sig</text><text class="s" x="14" y="62">update_statistics()</text></g>
-    <g class="node" id="n-SAIL" transform="translate(494,12)"><rect width="200" height="72"/><text class="t" x="14" y="28">3. LakeSail Engine</text><text class="s" x="14" y="47">SQL &middot; Gates &middot; EXCEPT ALL</text><text class="s" x="14" y="62">system.execution.jobs</text></g>
-    <g class="node exec" id="n-EXECUTOR" transform="translate(736,12)"><rect width="200" height="72"/><text class="t" x="14" y="28">4. Agnostic Sandbox</text><text class="s" x="14" y="47">Rust-WASM &middot; Py &middot; Node &middot; Sh</text><text class="s" x="14" y="62">Arrow IPC / stripped env</text></g>
-    <g class="node branch" id="n-BRANCH" transform="translate(978,12)"><rect width="200" height="72"/><text class="t" x="14" y="28">5. Iceberg Branches</text><text class="s" x="14" y="47">WAP &middot; A/B &middot; fast_forward</text><text class="s" x="14" y="62">1-commit rollback</text></g>
-    <g class="node s3" id="n-S3" transform="translate(1220,12)"><rect width="210" height="72"/><text class="t" x="14" y="28">6. MinIO S3 Storage</text><text class="s" x="14" y="47">.parquet + .stats (Puffin)</text><text class="s" x="14" y="62">.metadata.json (s3://)</text></g>
+    <path id="e1" class="edge" d="M210 37 H252" marker-end="url(#arr)"/>
+    <path id="e2" class="edge" d="M452 37 H494" marker-end="url(#arr)"/>
+    <path id="e3" class="edge" d="M694 37 H736" marker-end="url(#arr)"/>
+    <path id="e4" class="edge" d="M936 37 H978" marker-end="url(#arr)"/>
+    <path id="e5" class="edge" d="M1178 37 H1220" marker-end="url(#arr)"/>
+    <g class="node" id="n-UI" transform="translate(10,6)"><rect width="200" height="62"/><text class="t" x="12" y="24">1. Trigger / Cron Schedule</text><text class="s" x="12" y="42">cron(*/5 * * * ? *)</text><text class="s" x="12" y="55">AWS EventBridge Mapping</text></g>
+    <g class="node" id="n-CATALOG" transform="translate(252,6)"><rect width="200" height="62"/><text class="t" x="12" y="24">2. Iceberg REST Catalog</text><text class="s" x="12" y="42">Schema &middot; Snapshots &middot; Pins</text><text class="s" x="12" y="55">update_statistics()</text></g>
+    <g class="node" id="n-SAIL" transform="translate(494,6)"><rect width="200" height="62"/><text class="t" x="12" y="24">3. LakeSail Query Engine</text><text class="s" x="12" y="42">SQL &middot; Gates &middot; EXCEPT ALL</text><text class="s" x="12" y="55">Live Table Queries</text></g>
+    <g class="node exec" id="n-EXECUTOR" transform="translate(736,6)"><rect width="200" height="62"/><text class="t" x="12" y="24">4. Agnostic Sandbox</text><text class="s" x="12" y="42">Python &middot; Rust-WASM &middot; Node &middot; Sh</text><text class="s" x="12" y="55">Ed25519 Verified / No Secrets</text></g>
+    <g class="node branch" id="n-BRANCH" transform="translate(978,6)"><rect width="200" height="62"/><text class="t" x="12" y="24">5. Iceberg Branches (Git)</text><text class="s" x="12" y="42">WAP &middot; A/B &middot; fast_forward</text><text class="s" x="12" y="55">1-Commit Rollback</text></g>
+    <g class="node s3" id="n-S3" transform="translate(1220,6)"><rect width="210" height="62"/><text class="t" x="12" y="24">6. MinIO S3 Storage</text><text class="s" x="12" y="42">GET code (.stats) + data</text><text class="s" x="12" y="55">PUT .parquet + .stats + meta</text></g>
   </svg>
 </div>
 
 <div class="grid">
-  <!-- LEFT: Git-style Iceberg Branch Graph + Cron Schedule -->
-  <div class="stack">
-    <div class="card">
-      <div class="card-h">
-        <h2>Iceberg Branch &amp; Snapshot Graph</h2>
-        <div class="tabs" id="tbl-tabs"></div>
-      </div>
-      <div class="card-b">
-        <div class="snap-list" id="snaps"><p style="color:var(--muted)">No snapshots yet. Click 1. Release SQL v1.0.0.</p></div>
-      </div>
+  <!-- LEFT: Git-style Iceberg Branch Graph + Embedded Cron Schedule -->
+  <div class="col">
+    <div class="card grow">
+      <div class="card-h"><h2>Iceberg Branch &amp; Snapshot Graph</h2><small>story.anomalies</small></div>
+      <div class="card-b"><div class="snaps" id="snaps"></div></div>
     </div>
-
-    <div class="card">
-      <div class="card-h">
-        <h2>Table Cron Schedule (Materialized View)</h2>
-        <small>Stored in Puffin Manifest</small>
-      </div>
-      <div class="card-b" id="cron-card">
-        <p style="color:var(--muted);margin:0">Deploy a table to inspect its embedded cron &amp; AWS EventBridge schedule.</p>
-      </div>
+    <div class="card" style="flex:0 0 155px">
+      <div class="card-h"><h2>Table Cron Schedule (Materialized View)</h2><small>Inside Puffin Manifest</small></div>
+      <div class="card-b" id="cron-card"></div>
     </div>
   </div>
 
-  <!-- CENTER: Polyglot 5-Language Matrix + Live Operations Trace -->
-  <div class="stack">
-    <div class="card" id="poly-card">
-      <div class="card-h">
-        <h2>Polyglot Equivalence Matrix &amp; A/B Diffs</h2>
-        <small id="rt-badge">SQL &middot; WASM &middot; Py &middot; Node &middot; Bash</small>
-      </div>
-      <div class="card-b" id="matrix-body">
-        <p style="color:var(--muted);margin:0">Click <b>4. A/B Trial Branches</b> or <b>6. Run All 5 Languages</b> to compare Iceberg branches row-for-row.</p>
-      </div>
+  <!-- CENTER: Live LakeSail Query Output + Polyglot Matrix + Operations Trace -->
+  <div class="col">
+    <div class="card" style="flex:0 0 250px">
+      <div class="card-h"><h2 id="query-title">Live LakeSail Query: SELECT * FROM story.anomalies</h2><small id="query-meta">0 rows</small></div>
+      <div class="card-b" id="query-body"></div>
     </div>
-
-    <div class="card">
-      <div class="card-h">
-        <h2>Live Layer-by-Layer Operations Trace</h2>
-        <small>Real timestamps &amp; latencies</small>
-      </div>
-      <div class="card-b">
-        <div class="trace" id="trace"></div>
-      </div>
+    <div class="card grow">
+      <div class="card-h"><h2 id="mid2-title">Live Layer-by-Layer Operations Trace</h2><small>Real Docker Execution</small></div>
+      <div class="card-b" id="mid2-body"></div>
     </div>
   </div>
 
-  <!-- RIGHT: MinIO S3 Files + Decoded Puffin Blob -->
-  <div class="stack">
-    <div class="card">
-      <div class="card-h">
-        <h2>MinIO S3 Storage (s3://warehouse/studio/)</h2>
-        <small id="s3-count">0 objects</small>
-      </div>
-      <div class="card-b">
-        <div class="s3-list" id="s3-files"></div>
-      </div>
+  <!-- RIGHT: S3 Pull/Push Breakdown + Decoded Active Executable on main -->
+  <div class="col">
+    <div class="card grow">
+      <div class="card-h"><h2>S3 Data &amp; Code Flow (Pulled vs Written)</h2><small id="s3-total">0 objects</small></div>
+      <div class="card-b" id="s3-io"></div>
     </div>
+    <div class="card" style="flex:0 0 230px">
+      <div class="card-h"><h2>Active Executable Attached to <code>main</code></h2><small>rustlake-table-code-v1</small></div>
+      <div class="card-b" id="blob-card"></div>
+    </div>
+  </div>
+</div>
 
-    <div class="card">
-      <div class="card-h">
-        <h2>Decoded Puffin Blob on <code>main</code></h2>
-        <small>rustlake-table-code-v1</small>
-      </div>
-      <div class="card-b" id="blob-card">
-        <p style="color:var(--muted);margin:0">No Puffin code blob attached yet.</p>
+<!-- Interactive Table-Shape & Upgrade Approval Modal -->
+<div class="modal-bg" id="modal-bg">
+  <div class="modal">
+    <div class="modal-h">
+      <h2>&#9888; Validation &amp; Table-Shape Change Detected on Branch &mdash; Approval Required</h2>
+      <span class="tag t-br" id="m-branch">branch:try_v2_rust</span>
+    </div>
+    <div class="modal-b">
+      <div class="diff-summary" id="m-summary"></div>
+      <div class="compare">
+        <div class="cmp-pane">
+          <div class="cmp-h"><span>BEFORE &mdash; Live <code>main</code></span><span id="m-before-meta"></span></div>
+          <div style="padding:8px 10px" id="m-before-tbl"></div>
+        </div>
+        <div class="cmp-pane after">
+          <div class="cmp-h"><span>AFTER &mdash; Candidate Branch</span><span id="m-after-meta"></span></div>
+          <div style="padding:8px 10px" id="m-after-tbl"></div>
+        </div>
       </div>
     </div>
+    <div class="modal-f">
+      <p><b>main has NOT moved yet.</b> Review the new schema (+z_score), row delta, and runtime swap before merging.</p>
+      <div class="btns">
+        <button class="danger" id="btn-reject" data-go='{"action":"decide_v2","decision":"reject"}'>Reject &amp; Drop Branch</button>
+        <button class="ok" id="btn-approve" data-go='{"action":"decide_v2","decision":"approve"}'>&#10003; Proceed &amp; Fast-Forward Merge to main</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Full-Screen Chapter Title Card Overlay (controlled by recorder) -->
+<div class="card-overlay" id="overlay">
+  <div class="card-box">
+    <div class="kicker" id="ov-kicker"></div>
+    <h1 id="ov-title"></h1>
+    <p id="ov-body"></p>
+    <div class="watch" id="ov-watch"></div>
   </div>
 </div>
 
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let busy=false;
+window.busy=false;
+window.showCard=(kicker,title,body,watch)=>{
+  $('ov-kicker').textContent=kicker;$('ov-title').textContent=title;$('ov-body').textContent=body;$('ov-watch').textContent=watch;
+  $('overlay').classList.add('open');
+};
+window.hideCard=()=>$('overlay').classList.remove('open');
+
+function renderTable(q, highlightCols=[]){
+  if(!q || !q.columns || !q.columns.length) return '<p style="color:var(--muted);margin:0">No rows yet. Click Step 1 to deploy story.anomalies.</p>';
+  const hi=new Set(highlightCols);
+  return `<table><thead><tr>${q.columns.map(c=>`<th class="${hi.has(c)?'col-new':''}">${esc(c)}${hi.has(c)?' (NEW)':''}</th>`).join('')}</tr></thead>
+    <tbody>${q.rows.map(r=>`<tr>${q.columns.map(c=>`<td class="${hi.has(c)?'col-new':''}">${r[c]==null?'<span style="color:var(--muted)">NULL</span>':esc(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
 
 function drawLayers(active){
   const set=new Set(active||[]);
@@ -256,144 +292,138 @@ function drawLayers(active){
   ['n-UI','n-CATALOG','n-SAIL','n-EXECUTOR','n-BRANCH','n-S3'].forEach(id=>$(id).classList.remove('active'));
   set.forEach(k=>{if(map[k])$(map[k]).classList.add('active')});
   const on=set.size>0;
-  ['e1','e2','e3','e4','e5'].forEach(id=>{
-    const el=$(id);
-    el.classList.toggle('active',on);
-    el.setAttribute('marker-end',on?'url(#arr-on)':'url(#arr)');
-  });
+  ['e1','e2','e3','e4','e5'].forEach(id=>{$(id).classList.toggle('active',on);$(id).setAttribute('marker-end',on?'url(#arr-on)':'url(#arr)')});
 }
 
 function draw(s){
   $('sail-jobs').textContent=s.sail_jobs;
-  $('orders-n').textContent=s.orders_count.toLocaleString('en-US');
+  $('readings-n').textContent=(s.readings_count||0).toLocaleString('en-US');
+  $('scene-badge').textContent=s.scene_title||'LIVE';
+  $('said').textContent=s.narration||'';
+  $('btn-revert').disabled=!s.can_rollback;
   drawLayers(s.active_layers);
 
-  const avail=Object.entries(s.runtimes||{}).filter(([,v])=>v).map(([k])=>k.toUpperCase()).join(' · ');
-  $('rt-badge').textContent=avail;
-
-  // Table selector tabs
-  const tabs=s.tables||[];
-  $('tbl-tabs').innerHTML=tabs.map(t=>`<button class="tab${t===s.active_table?' on':''}" data-go='${esc(JSON.stringify({action:"select_table",table:t}))}'>${esc(t.split('.')[1])}</button>`).join('');
-
-  // Branch & Snapshot Graph
-  const snaps=s.snapshots||[];
-  $('snaps').innerHTML=snaps.length?snaps.slice().reverse().map(n=>{
-    const isBad=n.metric&&n.metric.includes('NULL');
-    const cls=n.is_main?'main':isBad?'bad':n.refs.length?'branch':'';
-    const badges=[
-      n.is_main?'<span class="badge b-main">main</span>':'',
-      ...n.refs.filter(r=>r!=='main').map(r=>`<span class="badge b-branch">branch:${esc(r)}</span>`),
-      n.version?`<span class="badge b-ver">${esc(n.version)}</span>`:'',
-      n.kind?`<span class="badge b-kind">${esc(n.kind)}</span>`:'',
-      isBad?'<span class="badge b-fail">GATE FAILED</span>':'',
+  // Branch graph (always pin current `main` at the top so merges and rollbacks pop immediately)
+  const snaps=(s.snapshots||[]).slice().reverse().sort((a,b)=>(b.is_main-a.is_main));
+  $('snaps').innerHTML=snaps.length?snaps.map(n=>{
+    const cls=n.is_main?'main':n.is_bad?'bad':n.refs.length?'branch':'';
+    const tags=[
+      n.is_main?'<span class="tag t-main">main</span>':'',
+      ...n.refs.filter(r=>r!=='main').map(r=>`<span class="tag t-br">${esc(r)}</span>`),
+      n.version?`<span class="tag t-ver">${esc(n.version)}</span>`:'',
+      n.runtime?`<span class="tag t-rt">${esc(n.runtime)}</span>`:'',
+      n.is_bad?'<span class="tag t-bad">GATE FAILED</span>':'',
     ].filter(Boolean).join(' ');
-    const acts=[];
-    if(!n.is_main && !isBad && n.refs.length===0 && s.active_table==='studio.daily_revenue'){
-      acts.push(`<button class="sm" data-go='${esc(JSON.stringify({action:"rollback",snapshot:n.id}))}' data-ch="1-COMMIT ROLLBACK">Roll back main here (rows + code)</button>`);
-    }
-    const tryRef=n.refs.find(r=>r.startsWith('try_'));
-    if(tryRef && !isBad){
-      acts.push(`<button class="sm primary" data-go='${esc(JSON.stringify({action:"ab_promote",branch:tryRef}))}' data-ch="FAST-FORWARD MERGE">Fast-Forward ${esc(tryRef)} &rarr; main</button>`);
-    }
     return `<div class="snap ${cls}">
-      <div class="snap-top">${badges}<small style="font-family:var(--mono);color:var(--muted)">${esc(n.timestamp)} UTC</small></div>
-      <div class="snap-metric">${esc(n.metric||n.rows+' rows')}</div>
-      <div class="snap-meta">snap ${esc(n.id.slice(-10))} &middot; sha ${esc(n.sha||'none')} &middot; puffin [${esc((n.blobs||[]).join(', '))}]</div>
-      ${acts.length?`<div class="snap-acts">${acts.join('')}</div>`:''}
+      <div class="snap-top"><div>${tags}</div><small style="font-family:var(--mono);color:var(--muted)">${esc(n.timestamp)}</small></div>
+      <div class="snap-sub"><b>${n.rows} rows</b> &middot; snap ${esc(n.id.slice(-10))} &middot; sha ${esc(n.sha||'—')} &middot; puffin [${esc((n.blobs||[]).join(','))}]</div>
     </div>`;
-  }).join(''):'<p style="color:var(--muted);margin:0">No snapshots yet. Click <b>1. Release SQL v1.0.0</b>.</p>';
+  }).join(''):'<p style="color:var(--muted);margin:0">No snapshots yet. Click <b>1. Deploy v1.0.0 (Python)</b>.</p>';
 
   // Cron schedule card
   const blob=s.active_blob;
   if(blob && blob.schedule && blob.schedule.configured){
     const c=blob.schedule;
-    $('cron-card').innerHTML=`<div class="cron-box">
-      <div class="cron-kv"><small>Manifest Schedule</small><b>${esc(c.expr)}</b></div>
-      <div class="cron-kv"><small>AWS EventBridge Mapping</small><b class="ok">${esc(c.eventbridge)}</b></div>
-      <div class="cron-kv"><small>Last Snapshot Run (UTC)</small><b>${esc((c.last_run||'').slice(11,19))}</b></div>
-      <div class="cron-kv"><small>Next Fire (UTC)</small><b>${esc((c.next_fire||'').slice(11,19))} (${c.seconds_until_next}s)</b></div>
+    $('cron-card').innerHTML=`<div class="kv-grid">
+      <div class="kv"><small>Manifest Schedule</small><b class="yw">${esc(c.expr)}</b></div>
+      <div class="kv"><small>AWS EventBridge</small><b class="ok">${esc(c.eventbridge)}</b></div>
+      <div class="kv"><small>Active Runner on main</small><b class="ok">${esc(blob.version)} (${esc(blob.runtime)})</b></div>
+      <div class="kv"><small>Next Fire (UTC)</small><b>${esc((c.next_fire||'').slice(11,19))} (${c.seconds_until_next}s)</b></div>
     </div>`;
   }else{
-    $('cron-card').innerHTML='<p style="color:var(--muted);margin:0">Deploy a table to inspect its embedded cron &amp; AWS EventBridge schedule.</p>';
+    $('cron-card').innerHTML='<p style="color:var(--muted);margin:0">Deploy v1.0.0 to embed cron(*/5 * * * ? *) in the table Puffin manifest.</p>';
   }
 
-  // Matrix: Polyglot or A/B results
-  if(s.polyglot && s.polyglot.length && s.active_table==='studio.anomalies'){
-    $('matrix-body').innerHTML=`<table>
-      <thead><tr><th>Language</th><th>Engine / Sandbox</th><th>I/O</th><th>Branch</th><th>Rows</th><th>Diff</th><th>ms</th></tr></thead>
-      <tbody>${s.polyglot.map(r=>`<tr>
-        <td><b>${esc(r.lang)}</b></td><td>${esc(r.engine)}</td><td>${esc(r.protocol)}</td>
-        <td>${esc(r.branch)}</td><td>${r.rows}</td>
-        <td class="${r.diff===0?'ok-pill':'warn-pill'}">${r.diff===0?'0 (EXACT)':r.diff}</td>
-        <td>${r.ms}</td>
-      </tr>`).join('')}</tbody></table>`;
-  }else if(s.ab_results && s.ab_results.length){
-    $('matrix-body').innerHTML=`<table>
-      <thead><tr><th>Candidate</th><th>Iceberg Branch</th><th>Gates</th><th>Rows Diff vs main</th><th>Action</th></tr></thead>
-      <tbody>${s.ab_results.map(c=>`<tr>
-        <td><b>${esc(c.version)}</b></td><td>${esc(c.branch)}</td>
-        <td class="${c.failures.length?'warn-pill':'ok-pill'}">${c.failures.length?esc(c.failures.join(', ')):'PASS'}</td>
-        <td class="${c.changed===0?'ok-pill':'warn-pill'}">${c.changed} rows</td>
-        <td>${c.failures.length?'Blocked':`<button class="sm primary" data-go='${esc(JSON.stringify({action:"ab_promote",branch:c.branch}))}' data-ch="FAST-FORWARD MERGE">Promote</button>`}</td>
-      </tr>`).join('')}</tbody></table>`;
+  // Live Query output
+  if(s.query){
+    $('query-meta').textContent=`${s.query.total} rows · ${s.query.columns.length} cols (${s.query.columns.join(', ')})`;
+    $('query-body').innerHTML=renderTable(s.query);
   }else{
-    $('matrix-body').innerHTML='<p style="color:var(--muted);margin:0">Click <b>4. A/B Trial Branches</b> to compare SQL candidates, or <b>6. Run All 5 Languages</b> to run SQL, Rust-WASM, Python, Node.js, and Bash on Iceberg branches.</p>';
+    $('query-meta').textContent='table not created yet';
+    $('query-body').innerHTML='<p style="color:var(--muted);margin:0">Table story.anomalies does not exist yet. Click Step 1 to deploy it.</p>';
   }
 
-  // Layer-by-layer trace
-  $('trace').innerHTML=(s.events||[]).slice().reverse().map(e=>`<div class="ev">
-    <span class="tm">${esc(e.time)}</span>
-    <span class="ly ly-${esc(e.layer)}">${esc(e.layer)}</span>
-    <span><b>${esc(e.op)}</b> &mdash; ${esc(e.detail)}</span>
-    <span class="ms">${e.ms!=null?e.ms+'ms':''}</span>
-  </div>`).join('');
+  // Middle bottom: Polyglot table when active, otherwise Layer Trace
+  if(s.polyglot && s.polyglot.length && (s.scene_title||'').includes('5-LANGUAGE')){
+    $('mid2-title').textContent='5-Language Parity Matrix (vs Rust-WASM main)';
+    $('mid2-body').innerHTML=`<table><thead><tr><th>Language</th><th>Engine</th><th>I/O</th><th>Branch</th><th>Rows</th><th>Diff</th><th>ms</th></tr></thead>
+      <tbody>${s.polyglot.map(r=>`<tr><td><b>${esc(r.lang)}</b></td><td>${esc(r.engine)}</td><td>${esc(r.protocol)}</td><td>${esc(r.branch)}</td><td>${r.rows}</td><td class="ok-txt">${r.diff===0?'0 (EXACT)':r.diff}</td><td>${r.ms||'live'}</td></tr>`).join('')}</tbody></table>`;
+  }else{
+    $('mid2-title').textContent='Live Layer-by-Layer Operations Trace';
+    $('mid2-body').innerHTML=`<div class="trace">${(s.events||[]).slice().reverse().map(e=>`<div class="ev">
+      <span class="tm">${esc(e.time)}</span><span class="ly ly-${esc(e.layer)}">${esc(e.layer)}</span>
+      <span><b>${esc(e.op)}</b> &mdash; ${esc(e.detail)}</span><span class="tm">${e.ms!=null?e.ms+'ms':''}</span>
+    </div>`).join('')}</div>`;
+  }
 
-  // S3 files (newly written files first so Puffin .stats & Parquet writes are immediately visible)
-  const files=(s.s3_files||[]).slice().sort((a,b)=>(b.is_new-a.is_new)||b.path.localeCompare(a.path));
-  $('s3-count').textContent=`${files.length} objects (${files.filter(f=>f.is_new).length} new)`;
-  $('s3-files').innerHTML=files.slice(0,45).map(f=>`<div class="s3-row${f.is_new?' new':''}">
-    <span class="k-${esc(f.kind)}">${f.is_new?'+ ':''}${esc(f.path)}</span>
-    <span style="color:var(--muted);white-space:nowrap">${(f.size/1024).toFixed(1)} KB</span>
-  </div>`).join('');
+  // Right top: S3 Pulled vs Written breakdown
+  $('s3-total').textContent=`${s.s3_total||0} objects in s3://warehouse/story/`;
+  const pulled=s.s3_pulled||[];
+  const written=s.s3_written||[];
+  let s3html='';
+  if(pulled.length){
+    s3html+=`<div class="s3-sec"><div class="s3-lbl pull">&darr; PULLED FROM S3 (GET)</div>${pulled.map(p=>`<div class="s3-item pull"><span class="role">${esc(p.role)}</span><span class="path">${esc(p.path)}</span></div>`).join('')}</div>`;
+  }
+  if(written.length){
+    const sortedW=written.slice().sort((a,b)=>(a.kind==='puffin'?-1:b.kind==='puffin'?1:a.kind==='parquet'?-1:1));
+    s3html+=`<div class="s3-sec"><div class="s3-lbl put">&uarr; WRITTEN TO S3 (PUT &middot; +${written.length} files)</div>${sortedW.slice(0,10).map(w=>`<div class="s3-item put"><span class="role">${esc(w.kind.toUpperCase())}</span><span class="path">${esc(w.path)}</span><span style="color:var(--muted)">${(w.size/1024).toFixed(1)}K</span></div>`).join('')}</div>`;
+  }
+  $('s3-io').innerHTML=s3html||'<p style="color:var(--muted);margin:0">No S3 I/O yet.</p>';
 
-  // Decoded Puffin blob
+  // Right bottom: Active Puffin Executable
   if(blob){
-    $('blob-card').innerHTML=`<div class="cron-box">
-      <div class="cron-kv"><small>Version / Runtime</small><b class="ok">${esc(blob.version)} (${esc(blob.runtime)})</b></div>
-      <div class="cron-kv"><small>Ed25519 Signature</small><b class="ok">VERIFIED &middot; ${esc(blob.signer.slice(0,12))}...</b></div>
-      <div class="cron-kv"><small>Bundle SHA-256</small><b>${esc(blob.sha256.slice(0,20))}...</b></div>
-      <div class="cron-kv"><small>Pinned Input Snapshots</small><b>${esc(blob.inputs||'{}')}</b></div>
-    </div><pre class="code">${esc(blob.source)}</pre>`;
+    $('blob-card').innerHTML=`<div class="kv-grid">
+      <div class="kv"><small>Executable on main</small><b class="ok">${esc(blob.version)} &middot; ${esc(blob.runtime)}</b></div>
+      <div class="kv"><small>Ed25519 Signature</small><b class="ok">VERIFIED (${esc(blob.signer.slice(0,10))}...)</b></div>
+      <div class="kv"><small>S3 Puffin File</small><b class="yw">${esc(blob.stats_path)}</b></div>
+      <div class="kv"><small>Pinned Input Snapshot</small><b>${esc(blob.inputs||'{}')}</b></div>
+    </div><pre class="src">${esc(blob.source)}</pre>`;
   }else{
-    $('blob-card').innerHTML='<p style="color:var(--muted);margin:0">No Puffin code blob on main yet.</p>';
+    $('blob-card').innerHTML='<p style="color:var(--muted);margin:0">No executable attached to main yet.</p>';
+  }
+
+  // Interactive Approval Modal
+  const pa=s.pending_approval;
+  if(pa){
+    $('m-branch').textContent='branch:'+pa.branch;
+    $('m-summary').innerHTML=`
+      <div class="diff-box"><small>Table Shape Change (Iceberg Schema)</small><b class="chg">${pa.before_cols.length} cols &rarr; ${pa.after_cols.length} cols (+${esc(pa.added_cols.join(', '))})</b></div>
+      <div class="diff-box"><small>Runtime Upgrade (Language-Agnostic)</small><b class="chg">${esc(pa.before_version)} (${esc(pa.before_runtime)}) &rarr; ${esc(pa.after_version)} (${esc(pa.after_runtime)})</b></div>
+      <div class="diff-box"><small>Row Delta (Threshold z&gt;2.5 &rarr; z&gt;2.0)</small><b class="chg">${pa.before_rows} rows &rarr; ${pa.after_rows} rows (+${pa.after_rows-pa.before_rows})</b></div>`;
+    $('m-before-meta').textContent=`${pa.before_version} · ${pa.before_rows} rows`;
+    $('m-after-meta').textContent=`${pa.after_version} · ${pa.after_rows} rows`;
+    $('m-before-tbl').innerHTML=renderTable(pa.before_query);
+    $('m-after-tbl').innerHTML=renderTable(pa.after_query, pa.added_cols);
+    $('modal-bg').classList.add('open');
+  }else{
+    $('modal-bg').classList.remove('open');
   }
 }
 
-async function runAction(payload, ch){
-  if(busy)return;
-  busy=true;
+async function runAction(payload){
+  if(window.busy)return;
+  window.busy=true;
   document.querySelectorAll('button[data-go]').forEach(b=>b.disabled=true);
-  if(ch)$('chapter').textContent=ch;
-  $('said').textContent='Executing live across MinIO S3, Iceberg REST, LakeSail & Sandbox…';
+  $('said').textContent='Running live across MinIO S3, Iceberg REST, LakeSail & Sandbox…';
   try{
     const res=await fetch('/do',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const data=await res.json();
     if(data.state)draw(data.state);
-    $('said').textContent=data.said||'Done.';
+    else $('said').textContent=data.said||'Done.';
   }catch(err){
     $('said').textContent='Error: '+err.message;
   }
   document.querySelectorAll('button[data-go]').forEach(b=>b.disabled=false);
-  busy=false;
+  window.busy=false;
 }
 
 document.addEventListener('click',ev=>{
   const b=ev.target.closest('button[data-go]');
-  if(!b||busy)return;
-  runAction(JSON.parse(b.dataset.go), b.dataset.ch);
+  if(!b||window.busy)return;
+  runAction(JSON.parse(b.dataset.go));
 });
 
-fetch('/state').then(r=>r.json()).then(s=>{draw(s);$('said').textContent='Live stack ready. Click step 1 or run the automated demo walkthrough.';});
+fetch('/state').then(r=>r.json()).then(draw);
 </script>
 </body>
 </html>

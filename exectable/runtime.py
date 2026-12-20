@@ -54,16 +54,34 @@ def build_on_branch(
     result = compute(catalog, bundle, pins)
     computed = time.perf_counter()
 
-    # Create or load the table, open a WAP branch on Sail, and write the Arrow result to it.
+    # Create or evolve the table schema so forward upgrades (new columns) AND post-rollback
+    # runs of older executables (fewer columns) both work seamlessly on Iceberg branches.
     try:
-        catalog.load_table(target)
+        tbl = catalog.load_table(target)
     except NoSuchTableError:
-        catalog.create_table(target, schema=result.schema)
+        tbl = catalog.create_table(target, schema=result.schema)
+    else:
+        existing_cols = {f.name for f in tbl.schema().fields}
+        new_cols = [f.name for f in result.schema if f.name not in existing_cols]
+        if new_cols:
+            nullable_schema = pa.schema([f.with_nullable(True) for f in result.schema])
+            with tbl.update_schema() as update:
+                update.union_by_name(nullable_schema)
+            tbl.refresh()
     spark.sql(f"ALTER TABLE {target} CREATE BRANCH {branch}").collect()
 
+    tbl_cols = [f.name for f in tbl.schema().fields]
     rows = result.to_pylist()
     if rows:
-        df = spark.createDataFrame(rows)
+        padded = [{col: r.get(col, None) for col in tbl_cols} for r in rows]
+        from pyspark.sql.types import DoubleType, LongType, StringType, StructField, StructType
+
+        spark_types = {"string": StringType(), "double": DoubleType(), "long": LongType()}
+        spark_schema = StructType([
+            StructField(f.name, spark_types.get(str(f.field_type), StringType()), True)
+            for f in tbl.schema().fields
+        ])
+        df = spark.createDataFrame(padded, schema=spark_schema)
     else:
         df = spark.sql(f"SELECT * FROM {target} WHERE 1 = 0")
     (

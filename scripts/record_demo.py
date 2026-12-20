@@ -1,19 +1,21 @@
-"""Record an automated HD walkthrough video of the live Executable Iceberg Tables Studio.
+"""Record a narrated, chapter-annotated HD walkthrough video of the live Executable Iceberg Studio.
 
-Drives the REAL live stack at http://127.0.0.1:18092 (MinIO S3, Iceberg REST, LakeSail,
-Wasmtime Rust-WASM, Python, Node.js, and Bash/awk), captures a crisp 1600x900 video,
-exports docs/demo/walkthrough.webm and docs/demo/walkthrough.mp4, plus a preview PNG.
+Drives the REAL live Docker stack at http://127.0.0.1:18092 (MinIO S3, Iceberg REST, LakeSail,
+Wasmtime Rust-WASM, Python, Node.js, and Bash/awk), displays crisp chapter cards between scenes,
+synthesizes synced spoken voiceover clips (Windows System.Speech when available), and muxes
+everything into docs/demo/walkthrough.mp4 + docs/demo/walkthrough-preview.gif + screenshots.
 
     python scripts/record_demo.py
 """
 from __future__ import annotations
 
-import glob
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
 import time
+import wave
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -22,46 +24,177 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "docs" / "demo"
 URL = os.environ.get("STUDIO_URL", "http://127.0.0.1:18092")
 
+SCENES = [
+    {
+        "id": "01_deploy_v1",
+        "kicker": "SCENE 1 OF 8 · PLANNED DEPLOY",
+        "title": "Deploy a New Table Carrying Its Own Python Code & Cron Schedule",
+        "body": "We create story.anomalies with a signed Python v1.0.0 executable (3 columns, z > 2.5) and embed cron(*/5 * * * ? *) inside its Iceberg Puffin .stats file.",
+        "watch": "WATCH: S3 pulls input Parquet -> writes Parquet + Puffin .stats -> Live LakeSail query shows 3 columns.",
+        "voice": "Scene one. Planned deploy of a new Iceberg table. We run a signed Python transform on a write-audit-publish branch, attach the code and a five-minute cron schedule inside the table's Puffin stats file in S3, and fast-forward main. Notice the live LakeSail query showing three columns, and the exact files written to MinIO S3.",
+        "selector": "button:has-text('1. Deploy v1.0.0 (Python)')",
+        "card_s": 2.6,
+        "hold_s": 5.5,
+        "shot": "scene1-deploy.png",
+    },
+    {
+        "id": "02_cron_auto",
+        "kicker": "SCENE 2 OF 8 · CRON MATERIALIZED VIEW",
+        "title": "New Data Arrives -> LakeSail Reads the Schedule & Pulls Code From S3",
+        "body": "400 new sensor readings land in MinIO. The scheduler reads cron(*/5 * * * ? *) from the table manifest, pulls v1.0.0-py directly from S3 Puffin .stats, verifies its Ed25519 signature, and refreshes main.",
+        "watch": "WATCH: S3 panel shows PULL CODE from metadata/*.stats -> Live query updates automatically.",
+        "voice": "Scene two. Four hundred new sensor readings arrive in S3. Instead of an external pipeline definition, the scheduler reads the cron expression directly from the table manifest, pulls the signed Python executable out of S3 Puffin stats, verifies its signature, and refreshes main automatically.",
+        "selector": "button:has-text('2. Cron Tick + 400 Readings')",
+        "card_s": 2.6,
+        "hold_s": 5.5,
+    },
+    {
+        "id": "03_gate_fail",
+        "kicker": "SCENE 3 OF 8 · QUALITY GATE ISOLATION",
+        "title": "A Broken Release Fails Its Gate & Stays Quarantined on a Branch",
+        "body": "A buggy SQL release emits NULL values. LakeSail writes it to an isolated Iceberg branch, fails the not_null(value) gate, and blocks the fast-forward merge.",
+        "watch": "WATCH: Red GATE FAILED branch appears in the graph -> main and live queries never see bad data.",
+        "voice": "Scene three. A buggy SQL release produces null values. LakeSail writes it onto a separate Iceberg branch, runs the not-null quality gate, and blocks the merge. The broken snapshot stays quarantined in red on its branch while main and live queries stay completely untouched.",
+        "selector": "button:has-text('3. Broken SQL Gate Fail')",
+        "card_s": 2.4,
+        "hold_s": 5.0,
+    },
+    {
+        "id": "04_propose_v2",
+        "kicker": "SCENE 4 OF 8 · A/B UPGRADE & TABLE-SHAPE VALIDATION",
+        "title": "Upgrade Python -> Rust-WASM v2.0.0 on a Branch (+New Column z_score)",
+        "body": "We test a compiled Rust WebAssembly v2.0.0 release on branch try_v2_rust. It swaps the runtime from Python to Rust-WASM and evolves the Iceberg table shape by adding a fourth column: z_score.",
+        "watch": "WATCH: Interactive Approval Modal compares BEFORE (main, Python, 3 cols) vs AFTER (branch, Rust-WASM, 4 cols +z_score).",
+        "voice": "Scene four. A planned language-agnostic upgrade. We run a compiled Rust WebAssembly binary on branch try v2 rust. It upgrades the runtime from Python to Rust WASM and evolves the table shape by adding a new z-score column. Validation pauses before merging and prompts the operator with a side-by-side before and after preview.",
+        "selector": "button:has-text('4. A/B Upgrade -> Rust-WASM v2.0')",
+        "card_s": 2.6,
+        "hold_s": 6.5,
+        "shot": "scene4-approval.png",
+    },
+    {
+        "id": "05_approve_v2",
+        "kicker": "SCENE 5 OF 8 · APPROVE & FAST-FORWARD MERGE",
+        "title": "Accept the Shape Change -> Fast-Forward Merge -> Live Query Updates",
+        "body": "The operator approves the new schema and Rust-WASM runtime. LakeSail fast-forwards main to branch try_v2_rust and drops the trial branch.",
+        "watch": "WATCH: main moves to v2.0.0-rust (Rust-WASM) -> Live LakeSail query immediately shows the 4-column dataset with z_score.",
+        "voice": "Scene five. We approve the change. LakeSail fast-forwards main to the Rust WebAssembly branch and drops the trial branch. Instantly, live SQL queries return the new four-column dataset with real z-score values, and the Puffin blob on main now carries the compiled Rust WASM binary.",
+        "selector": "#btn-approve",
+        "card_s": 2.0,
+        "hold_s": 5.5,
+    },
+    {
+        "id": "06_polyglot",
+        "kicker": "SCENE 6 OF 8 · LANGUAGE-AGNOSTIC EXECUTOR",
+        "title": "Run the Exact Same Logic in 5 Languages on Parallel Iceberg Branches",
+        "body": "SQL (LakeSail), Rust (WASM), Python (Arrow IPC), Node.js (JSONL), and Bash/awk (TSV) all execute against the same pinned snapshot on separate Iceberg branches.",
+        "watch": "WATCH: 5-Language Parity Matrix confirms 0 row differences across all five languages.",
+        "voice": "Scene six. Proving the executable layer is completely language agnostic. We run the exact same four-column detector in LakeSail SQL, Rust WebAssembly, Python, Node JS, and Bash awk on five parallel Iceberg branches. LakeSail compares every branch with EXCEPT ALL: zero row differences across all five languages.",
+        "selector": "button:has-text('5. Verify All 5 Languages')",
+        "card_s": 2.5,
+        "hold_s": 6.5,
+        "shot": "studio-preview.png",
+    },
+    {
+        "id": "07_rollback",
+        "kicker": "SCENE 7 OF 8 · PRODUCTION INCIDENT ROLLBACK",
+        "title": "Downstream Users Hit an Issue -> 1-Commit Rollback Restores Data & Python Code",
+        "body": "Suppose a downstream dashboard breaks on v2.0.0-rust. One Iceberg rollback_to_snapshot commit (~40 ms) restores both the original rows AND the attached Python v1.0.0 executable.",
+        "watch": "WATCH: Active Executable on main snaps right back from Rust-WASM (893 KB) to Python transform.py!",
+        "voice": "Scene seven. Imagine downstream users report an issue after the merge. One metadata rollback commit moves main back to version one point zero in milliseconds. Crucially, the active executable attached to main automatically snaps back from Rust WebAssembly to the original Python transform.",
+        "selector": "#btn-revert",
+        "card_s": 2.6,
+        "hold_s": 5.5,
+        "shot": "studio-branches.png",
+    },
+    {
+        "id": "08_post_rollback_cron",
+        "kicker": "SCENE 8 OF 8 · PROOF AFTER ROLLBACK",
+        "title": "New Data Arrives -> Cron Automatically Pulls & Runs Original Python v1.0.0!",
+        "body": "400 more readings land in S3 and the cron schedule fires again. Because the table rolled back both data and code, the scheduler pulls v1.0.0-py from S3 — NOT v2.0.0-rust — and refreshes main.",
+        "watch": "WATCH: S3 PULL CODE fetches v1.0.0-py -> Python runs automatically -> Live query updates cleanly.",
+        "voice": "Scene eight, the payoff. Four hundred more sensor readings arrive and the cron schedule triggers again. Because rolling back the table rolled back its code, the scheduler pulls the original Python version one executable from S3, runs it automatically, and refreshes main without touching the rolled-back Rust release.",
+        "selector": "button:has-text('7. Post-Rollback Cron')",
+        "card_s": 2.6,
+        "hold_s": 6.5,
+    },
+]
 
-def find_ffmpeg() -> str | None:
-    if path := shutil.which("ffmpeg"):
-        return path
-    # Playwright ships an ffmpeg binary in its browser cache
-    candidates = glob.glob(
-        os.path.join(os.environ.get("LOCALAPPDATA", ""), "ms-playwright", "ffmpeg-*", "**", "ffmpeg*"),
-        recursive=True,
-    ) + glob.glob(
-        os.path.expanduser("~/.cache/ms-playwright/ffmpeg-*/**/ffmpeg*"),
-        recursive=True,
+
+def synth_tts(text: str, out_wav: Path) -> float:
+    """Generate spoken narration WAV via Windows System.Speech and return duration in seconds."""
+    if os.name != "nt":
+        return 0.0
+    ps_script = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$s.Rate = 2; "
+        "try { $s.SelectVoice('Microsoft Zira Desktop') } catch {}; "
+        f"$s.SetOutputToWaveFile('{str(out_wav).replace(chr(39), chr(39)*2)}'); "
+        f"$s.Speak('{text.replace(chr(39), chr(39)*2)}'); "
+        "$s.Dispose()"
     )
-    for c in sorted(candidates, reverse=True):
-        name = os.path.basename(c).lower()
-        if os.path.isfile(c) and name.startswith("ffmpeg") and (name.endswith(".exe") or "." not in name):
-            return c
-    return None
+    res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], capture_output=True)
+    if res.returncode != 0 or not out_wav.exists():
+        return 0.0
+    with wave.open(str(out_wav), "rb") as wf:
+        return wf.getnframes() / float(wf.getframerate())
 
 
-def wait_idle(page, timeout_s: float = 45.0) -> None:
-    page.wait_for_function("() => !window.busy && !document.querySelector('#ctl button[data-go]:disabled')",
-                           timeout=int(timeout_s * 1000))
+def wait_idle(page, timeout_s: float = 50.0) -> None:
+    page.wait_for_function(
+        "() => window.busy === false && !document.getElementById('said').textContent.startsWith('Connecting') && !document.getElementById('said').textContent.startsWith('Running live')",
+        timeout=int(timeout_s * 1000),
+    )
 
 
-def click_step(page, selector: str, pause_s: float = 3.8) -> None:
-    loc = page.locator(selector).first
-    loc.wait_for(state="visible", timeout=15000)
-    loc.hover()
-    time.sleep(0.45)
-    loc.click()
-    wait_idle(page)
-    said = page.locator("#said").inner_text()
-    if "Failed:" in said or said.startswith("Error:"):
-        raise RuntimeError(f"UI step {selector!r} failed: {said}")
-    time.sleep(pause_s)
+def build_gif(mp4_path: Path, gif_path: Path) -> None:
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    cap = cv2.VideoCapture(str(mp4_path))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    step = max(1, int(round(fps / 1.5)))
+    raw_frames, durations = [], []
+    prev = None
+    idx = 0
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if idx % step == 0:
+            small = cv2.resize(frame, (880, 495), interpolation=cv2.INTER_AREA)
+            if prev is not None and np.mean(np.abs(small.astype(np.int16) - prev.astype(np.int16))) < 0.9:
+                durations[-1] += 650
+            else:
+                raw_frames.append(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
+                durations.append(650)
+                prev = small
+        idx += 1
+    cap.release()
+    sample_strip = np.vstack(raw_frames[:: max(1, len(raw_frames) // 14)])
+    palette_img = Image.fromarray(sample_strip).quantize(
+        colors=128, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE
+    )
+    quantized = [Image.fromarray(f).quantize(palette=palette_img, dither=Image.Dither.NONE) for f in raw_frames]
+    quantized[0].save(
+        str(gif_path), save_all=True, append_images=quantized[1:], duration=durations, loop=0, optimize=True
+    )
+    print(f"Saved GIF: {gif_path} ({gif_path.stat().st_size / 1024:.0f} KB, {len(quantized)} frames)")
 
 
 def record() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        audio_tracks: list[tuple[float, Path]] = []
+        voice_durs: dict[str, float] = {}
+        for sc in SCENES:
+            wav = tmp_dir / f"{sc['id']}.wav"
+            voice_durs[sc["id"]] = synth_tts(sc["voice"], wav)
+            if voice_durs[sc["id"]] > 0:
+                print(f"TTS {sc['id']}: {voice_durs[sc['id']]:.1f}s")
+
         with sync_playwright() as p:
             browser = None
             for opts in ({"channel": "chrome"}, {"channel": "msedge"}, {}):
@@ -71,84 +204,109 @@ def record() -> None:
                 except Exception:
                     continue
             if browser is None:
-                raise RuntimeError("No Chromium/Chrome/Edge browser available for Playwright")
+                raise RuntimeError("No browser available for Playwright")
+
             context = browser.new_context(
                 viewport={"width": 1600, "height": 900},
-                record_video_dir=tmp,
+                record_video_dir=str(tmp_dir),
                 record_video_size={"width": 1600, "height": 900},
                 device_scale_factor=1,
             )
             page = context.new_page()
+            t_start = time.monotonic()
             page.goto(URL, wait_until="networkidle")
             wait_idle(page)
 
-            # Start clean
-            click_step(page, "button:has-text('Reset Stack')", pause_s=2.2)
+            # Start from a completely clean state
+            page.locator("button:has-text('Reset')").first.click()
+            wait_idle(page)
+            time.sleep(0.8)
 
-            # Chapter 1: WAP SQL Release v1.0.0
-            click_step(page, "button:has-text('1. Release SQL v1.0.0')", pause_s=3.6)
+            for sc in SCENES:
+                scene_t0 = time.monotonic() - t_start
+                wav = tmp_dir / f"{sc['id']}.wav"
+                if voice_durs[sc["id"]] > 0:
+                    audio_tracks.append((scene_t0 + 0.15, wav))
 
-            # Chapter 2: Bad release v1.1.0 -> Instant 1-commit rollback (rows + code)
-            click_step(page, "button:has-text('2. Bad Release v1.1.0')", pause_s=3.4)
-            click_step(page, "button:has-text('Roll back main here')", pause_s=3.8)
+                # Show crisp chapter intro card
+                page.evaluate(
+                    "([k, t, b, w]) => window.showCard(k, t, b, w)",
+                    [sc["kicker"], sc["title"], sc["body"], sc["watch"]],
+                )
+                time.sleep(sc["card_s"])
+                page.evaluate("() => window.hideCard()")
+                time.sleep(0.35)
 
-            # Chapter 3: Broken gate v1.2.0 stays isolated on branch
-            click_step(page, "button:has-text('3. Broken Gate v1.2.0')", pause_s=3.6)
+                # Execute real live action
+                loc = page.locator(sc["selector"]).first
+                loc.wait_for(state="visible", timeout=20000)
+                loc.hover()
+                time.sleep(0.35)
+                loc.click()
+                wait_idle(page)
 
-            # Chapter 4: Git-style A/B trial branches + fast-forward promote of 0-diff rewrite v1.3.0
-            click_step(page, "button:has-text('4. A/B Trial Branches')", pause_s=4.0)
-            # Click Promote on the 0-rows-diff candidate row
-            click_step(page, "#matrix-body tr:has-text('1.3.0') button:has-text('Promote')", pause_s=3.8)
+                said = page.locator("#said").inner_text()
+                if "Failed:" in said or said.startswith("Error:"):
+                    raise RuntimeError(f"Scene {sc['id']} failed: {said}")
 
-            # Chapter 5: Cron materialized-view tick + 5,000 new orders
-            click_step(page, "button:has-text('5. Cron Tick + 5k Orders')", pause_s=4.0)
-            page.screenshot(path=str(OUT_DIR / "studio-branches.png"))
+                if sc.get("shot"):
+                    time.sleep(0.5)
+                    page.screenshot(path=str(OUT_DIR / sc["shot"]))
 
-            # Chapter 6: Language-agnostic polyglot test (SQL, Rust-WASM, Python, Node, Bash)
-            click_step(page, "button:has-text('6. Run All 5 Languages')", pause_s=5.5)
-
-            # Capture crisp preview screenshot showing all 5 languages + branches + S3 files
-            page.screenshot(path=str(OUT_DIR / "studio-preview.png"))
+                # Hold so the voiceover finishes cleanly AND viewers can read S3 + Query + Branches
+                elapsed = (time.monotonic() - t_start) - scene_t0
+                target_dur = max(sc["card_s"] + sc["hold_s"], voice_durs[sc["id"]] + 1.0)
+                if target_dur > elapsed:
+                    time.sleep(target_dur - elapsed)
 
             video = page.video
             context.close()
             browser.close()
             raw_webm = Path(video.path())
-            dest_webm = OUT_DIR / "walkthrough.webm"
-            shutil.copy2(raw_webm, dest_webm)
-            print(f"Saved WebM: {dest_webm} ({dest_webm.stat().st_size / 1024:.0f} KB)")
+            shutil.copy2(raw_webm, tmp_dir / "raw.webm")
 
-    ffmpeg = find_ffmpeg()
-    dest_mp4 = OUT_DIR / "walkthrough.mp4"
-    encoded = False
-    if ffmpeg:
-        res = subprocess.run(
-            [
-                ffmpeg, "-y", "-i", str(OUT_DIR / "walkthrough.webm"),
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
-                "-preset", "fast", "-movflags", "+faststart", str(dest_mp4),
-            ],
-            capture_output=True,
+        # Mux video + time-aligned voiceover tracks into crisp H.264 AAC MP4 via Docker ffmpeg
+        ffmpeg_cmd = ["ffmpeg", "-y", "-i", "/work/raw.webm"]
+        filter_parts = []
+        mix_inputs = []
+        for idx, (offset_s, wav_path) in enumerate(audio_tracks, start=1):
+            ffmpeg_cmd += ["-i", f"/work/{wav_path.name}"]
+            delay_ms = max(0, int(round(offset_s * 1000)))
+            filter_parts.append(f"[{idx}:a]adelay={delay_ms}|{delay_ms}[a{idx}]")
+            mix_inputs.append(f"[a{idx}]")
+
+        if audio_tracks:
+            filter_str = ";".join(filter_parts) + f";{''.join(mix_inputs)}amix=inputs={len(audio_tracks)}:normalize=0[aout]"
+            ffmpeg_cmd += [
+                "-filter_complex", filter_str,
+                "-map", "0:v", "-map", "[aout]",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", "-preset", "fast",
+                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+                "/work/walkthrough.mp4",
+            ]
+        else:
+            ffmpeg_cmd += [
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", "-preset", "fast",
+                "-movflags", "+faststart", "/work/walkthrough.mp4",
+            ]
+
+        sh_script = tmp_dir / "encode.sh"
+        sh_script.write_text(
+            "#!/bin/sh\nset -e\n"
+            "apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null\n"
+            + " ".join(shlex.quote(arg) for arg in ffmpeg_cmd)
+            + "\n",
+            encoding="utf-8",
+            newline="\n",
         )
-        if res.returncode == 0:
-            encoded = True
-            print(f"Saved MP4 (H.264): {dest_mp4} ({dest_mp4.stat().st_size / 1024:.0f} KB)")
-    if not encoded:
-        import cv2
-
-        cap = cv2.VideoCapture(str(OUT_DIR / "walkthrough.webm"))
-        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-        w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        out = cv2.VideoWriter(str(dest_mp4), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
-        while True:
-            ok, frame = cap.read()
-            if not ok:
-                break
-            out.write(frame)
-        cap.release()
-        out.release()
-        print(f"Saved MP4 (OpenCV): {dest_mp4} ({dest_mp4.stat().st_size / 1024:.0f} KB)")
+        subprocess.run(
+            ["docker", "run", "--rm", "-v", f"{tmp_dir}:/work", "python:3.12-slim", "sh", "/work/encode.sh"],
+            check=True,
+        )
+        dest_mp4 = OUT_DIR / "walkthrough.mp4"
+        shutil.copy2(tmp_dir / "walkthrough.mp4", dest_mp4)
+        print(f"Saved narrated MP4: {dest_mp4} ({dest_mp4.stat().st_size / 1024:.0f} KB)")
+        build_gif(dest_mp4, OUT_DIR / "walkthrough-preview.gif")
 
 
 if __name__ == "__main__":

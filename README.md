@@ -9,18 +9,20 @@ platform decides what to allow. See [the plan](docs/PLAN.md#where-this-could-go-
 This repo turns the [rake](https://github.com/javaids33/rake) whitepaper idea ("Glaciers") into two
 working products plus a language-agnostic executor and live control plane. Everything runs on unmodified Iceberg, Sail 0.8.0 and an S3-compatible store.
 
-## See it running (all 6 layers live)
+## See it running (8-scene narrated walkthrough across all 6 layers)
 
-[![Executable Iceberg Tables full-stack walkthrough](docs/demo/walkthrough-preview.gif)](docs/demo/walkthrough.mp4)
+[![Executable Iceberg Tables 8-scene narrated walkthrough](docs/demo/walkthrough-preview.gif)](docs/demo/walkthrough.mp4)
 
-**[Watch the full 1600×900 HD walkthrough video (`docs/demo/walkthrough.mp4`)](docs/demo/walkthrough.mp4)** — recorded live against Docker (MinIO S3, Iceberg REST, LakeSail `local-cluster`, Wasmtime, Python, Node.js, and Bash/awk). It walks through:
+**[Watch the full 2m 21s narrated 1600×900 HD video with voiceover (`docs/demo/walkthrough.mp4`)](docs/demo/walkthrough.mp4)** — recorded live against Docker (MinIO S3, Iceberg REST, LakeSail `local-cluster`, Wasmtime Rust-WASM, Python, Node.js, and Bash/awk). Every scene shows exact **S3 GET/PUT files**, **live LakeSail SQL query results**, **Git-style Iceberg branches**, **embedded cron schedules**, and the **active Puffin executable**:
 
-1. **WAP release on LakeSail** (`CREATE BRANCH` -> attach signed Puffin blob -> SQL gates -> `fast_forward('main')`)
-2. **Bad release + instant 1-commit rollback** restoring both rows and code together in ~40 ms
-3. **Gate failure isolated on a branch** (`main` never moves)
-4. **Git-style A/B trial branches** (`EXCEPT ALL` row diff -> fast-forward winner, drop loser)
-5. **Cron materialized-view refresh** driven by `"schedule": "cron(*/5 * * * ? *)"` inside the table's Puffin manifest (mapped 1:1 to AWS EventBridge)
-6. **Language-agnostic polyglot test** — SQL (LakeSail), Rust (WASM), Python (Arrow IPC), Node.js (JSONL), and Bash/awk (TSV) running on 5 parallel Iceberg branches with **0 row differences**
+1. **Planned deploy (`v1.0.0-py`, Python):** Deploys `story.anomalies` (3 cols) on a WAP branch, attaches signed Python code + `cron(*/5 * * * ? *)` in S3 Puffin `.stats`, fast-forwards `main`.
+2. **Cron materialized-view refresh:** +400 readings land in MinIO -> scheduler reads the manifest cron schedule, **pulls `v1.0.0-py` directly from S3 Puffin `.stats`**, verifies Ed25519 signature, refreshes `main`.
+3. **Gate failure isolated on a branch:** Buggy SQL release (`v1.1.0-bad-sql`) fails `not_null(value)` -> quarantined red on its branch while `main` and live queries stay untouched.
+4. **A/B upgrade + table-shape validation (`Python -> Rust-WASM v2.0.0`):** Compiled Rust-WASM binary runs on branch `try_v2_rust`, evolving the Iceberg schema (`3 cols -> 4 cols: +z_score`). Pops up an interactive **Before vs After Approval Modal** asking whether to proceed & merge or reject.
+5. **Approve & fast-forward merge:** Approving fast-forwards `main` -> live LakeSail SQL queries immediately return the new 4-column dataset with real `z_score` values.
+6. **5-language agnostic parity:** SQL (LakeSail), Rust-WASM, Python, Node.js, and Bash/awk run on 5 parallel Iceberg branches -> **0 row differences (`EXCEPT ALL`)**.
+7. **Production incident rollback (~29 ms):** Downstream users hit an issue -> 1-commit `rollback_to_snapshot` reverts `main` from Rust-WASM `v2.0.0` back to Python `v1.0.0-py` (**rows AND original Python executable restored together**).
+8. **Post-rollback proof:** +400 more readings arrive -> the next cron tick **automatically pulls and runs the original Python `v1.0.0-py` executable from S3**, not the rolled-back Rust release.
 
 | | Product 1: table code on LakeSail | Product 2: table-side runtime & polyglot sandbox |
 | --- | --- | --- |
