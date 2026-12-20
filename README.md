@@ -7,15 +7,28 @@ with it. Copy the table somewhere else and it can rebuild itself there.
 platform decides what to allow. See [the plan](docs/PLAN.md#where-this-could-go-contracts-first).
 
 This repo turns the [rake](https://github.com/javaids33/rake) whitepaper idea ("Glaciers") into two
-working products. Both run on unmodified Iceberg, Sail 0.8.0 and an S3-compatible store.
+working products plus a language-agnostic executor and live control plane. Everything runs on unmodified Iceberg, Sail 0.8.0 and an S3-compatible store.
 
-| | Product 1: table code on LakeSail | Product 2: table-side runtime |
+## See it running (all 6 layers live)
+
+[![Executable Iceberg Tables full-stack walkthrough](docs/demo/walkthrough-preview.gif)](docs/demo/walkthrough.mp4)
+
+**[Watch the full 1600×900 HD walkthrough video (`docs/demo/walkthrough.mp4`)](docs/demo/walkthrough.mp4)** — recorded live against Docker (MinIO S3, Iceberg REST, LakeSail `local-cluster`, Wasmtime, Python, Node.js, and Bash/awk). It walks through:
+
+1. **WAP release on LakeSail** (`CREATE BRANCH` -> attach signed Puffin blob -> SQL gates -> `fast_forward('main')`)
+2. **Bad release + instant 1-commit rollback** restoring both rows and code together in ~40 ms
+3. **Gate failure isolated on a branch** (`main` never moves)
+4. **Git-style A/B trial branches** (`EXCEPT ALL` row diff -> fast-forward winner, drop loser)
+5. **Cron materialized-view refresh** driven by `"schedule": "cron(*/5 * * * ? *)"` inside the table's Puffin manifest (mapped 1:1 to AWS EventBridge)
+6. **Language-agnostic polyglot test** — SQL (LakeSail), Rust (WASM), Python (Arrow IPC), Node.js (JSONL), and Bash/awk (TSV) running on 5 parallel Iceberg branches with **0 row differences**
+
+| | Product 1: table code on LakeSail | Product 2: table-side runtime & polyglot sandbox |
 | --- | --- | --- |
-| For | Teams that already run Spark or Sail jobs | Whoever operates the storage |
-| Code | SQL, run by Sail | Rust compiled to WASM, run in a sandbox |
-| Trigger | You, or your scheduler | An input table changed |
-| Publishing | Write to a branch, check, fast-forward `main` | Rows and code in one catalog commit |
-| Source | [`exectable/sail.py`](exectable/sail.py) | [`exectable/runtime.py`](exectable/runtime.py) |
+| For | Teams that already run Spark or Sail jobs | Whoever operates the storage or needs non-SQL code |
+| Code | SQL, run by Sail | Rust (WASI WASM), Python, Node.js, Bash/awk in a sandbox |
+| Trigger | You, cron schedule in the manifest, or S3 events | An input table changed, or manifest cron schedule is due |
+| Publishing | Write to a branch, check, fast-forward `main` | Branch WAP via Sail, or rows + code in one catalog commit |
+| Source | [`exectable/sail.py`](exectable/sail.py) | [`exectable/runtime.py`](exectable/runtime.py), [`exectable/runner.py`](exectable/runner.py) |
 
 ## Run it
 
@@ -63,6 +76,18 @@ Checks after publishing, with undo, in 6 checks:
 
 ```bash
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.validate_demo
+```
+
+Language-agnostic polyglot proof (SQL on LakeSail, Rust WASM, Python, Node.js, Bash/awk on Iceberg branches) + manifest cron schedules, in 8 checks:
+
+```bash
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.polyglot_demo
+```
+
+To explore every layer in one live control plane — UI, Cron/EventBridge schedules, Iceberg REST, LakeSail, the 5-language agnostic sandbox, Git-style Iceberg branches, and live MinIO S3 objects — start the Studio UI and open http://127.0.0.1:18092:
+
+```bash
+docker compose -f deploy/compose.yaml --profile studio up -d --build studio
 ```
 
 ## What is proven

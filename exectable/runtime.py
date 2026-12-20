@@ -18,7 +18,7 @@ from pyiceberg.catalog import Catalog
 from pyiceberg.exceptions import CommitFailedException, NoSuchTableError
 from pyiceberg.table import ALWAYS_TRUE
 
-from exectable import sandbox
+from exectable import cron, runner, sandbox
 from exectable import tablecode as tc
 from exectable.bundle import Bundle, UntrustedBundle
 from exectable.common import GateFailed, RunResult, blob_properties, pin_inputs, read_pins
@@ -33,7 +33,58 @@ def compute(catalog: Catalog, bundle: Bundle, pins: dict[str, int]) -> pa.Table:
         )
         for alias, name in bundle.inputs.items()
     }
-    return sandbox.execute(bundle.entrypoint, inputs)
+    return runner.execute(bundle, inputs)
+
+
+def build_on_branch(
+    spark, catalog: Catalog, bundle: Bundle, signed: dict[str, str], branch: str,
+    pins: dict[str, int] | None = None,
+) -> RunResult:
+    """Run any non-SQL language (WASM, Python, Node, Bash) and publish onto an Iceberg branch.
+
+    Uses LakeSail to manage the branch, run SQL quality gates, and fast-forward `main` — so
+    every language shares the exact same Git-style Write-Audit-Publish lifecycle.
+    """
+    from pyspark.sql.functions import lit
+    from exectable import sail
+
+    pins = pins if pins is not None else pin_inputs(catalog, bundle)
+    target = bundle.manifest["target"]
+    started = time.perf_counter()
+    result = compute(catalog, bundle, pins)
+    computed = time.perf_counter()
+
+    # Create or load the table, open a WAP branch on Sail, and write the Arrow result to it.
+    try:
+        catalog.load_table(target)
+    except NoSuchTableError:
+        catalog.create_table(target, schema=result.schema)
+    spark.sql(f"ALTER TABLE {target} CREATE BRANCH {branch}").collect()
+
+    rows = result.to_pylist()
+    if rows:
+        df = spark.createDataFrame(rows)
+    else:
+        df = spark.sql(f"SELECT * FROM {target} WHERE 1 = 0")
+    (
+        df.writeTo(f"{target}.branch_{branch}")
+        .option(f"snapshot-property.{tc.SUMMARY_SHA}", bundle.sha256)
+        .option(f"snapshot-property.{tc.SUMMARY_VERSION}", bundle.version)
+        .overwrite(lit(True))
+    )
+    table = catalog.load_table(target)
+    snapshot_id = table.metadata.refs[branch].snapshot_id
+    tc.attach(table, snapshot_id, bundle.packed, blob_properties(signed, pins))
+
+    failures = sail.check_gates(spark, f"{target}.branch_{branch}", bundle.gates)
+    if failures:
+        raise GateFailed(failures)
+
+    timings = {
+        "compute": round((computed - started) * 1000),
+        "branch_write": round((time.perf_counter() - computed) * 1000),
+    }
+    return RunResult(target, bundle.version, snapshot_id, result.num_rows, pins, timings)
 
 
 def run(catalog: Catalog, bundle: Bundle, signed: dict[str, str]) -> RunResult:
@@ -112,7 +163,7 @@ def tick(catalog: Catalog, trusted: set[str], section: str | None = None) -> lis
             except Exception as exc:  # one unreadable table must not stop the others
                 log.error("%s: cannot read table: %s", name, str(exc).splitlines()[0])
                 continue
-            if code.properties.get("kind") != "wasm":
+            if code.properties.get("kind") not in ("wasm", "exec"):
                 continue  # SQL bundles belong to a query engine such as Sail
             if table.properties.get(tc.HOLD) == "true":
                 continue  # rolled back on purpose: refreshing now would undo that
@@ -120,7 +171,10 @@ def tick(catalog: Catalog, trusted: set[str], section: str | None = None) -> lis
                 bundle = code.verified(trusted)
                 if bundle.manifest["target"] != name:
                     raise UntrustedBundle(f"this code builds {bundle.manifest['target']}")
-                if pin_inputs(catalog, bundle) == read_pins(code.properties):
+                inputs_moved = pin_inputs(catalog, bundle) != read_pins(code.properties)
+                snap = table.current_snapshot()
+                due = bool(bundle.schedule and cron.is_due(bundle.schedule, snap.timestamp_ms if snap else None))
+                if not inputs_moved and not due:
                     continue
                 result = run(catalog, bundle, code.properties)
             except UntrustedBundle as exc:

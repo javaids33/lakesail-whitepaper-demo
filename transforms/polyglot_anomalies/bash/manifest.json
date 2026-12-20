@@ -1,0 +1,21 @@
+{
+  "name": "polyglot_anomalies_bash",
+  "version": "1.0.0-bash",
+  "kind": "exec",
+  "runtime": "bash",
+  "protocol": "tsv",
+  "entrypoint": "transform.sh",
+  "target": "iot.anomalies",
+  "schedule": "cron(*/5 * * * ? *)",
+  "output_schema": {
+    "reading_id": "string",
+    "sensor": "string",
+    "value": "float64",
+    "z_score": "float64"
+  },
+  "inputs": {"readings": "iot.sensor_readings"},
+  "gates": [
+    {"check": "unique", "column": "reading_id"},
+    {"check": "not_null", "column": "z_score"}
+  ]
+}

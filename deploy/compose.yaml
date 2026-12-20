@@ -119,9 +119,21 @@ services:
     command: ["python", "-W", "ignore", "-m", "exectable.live", "0.0.0.0"]
     ports: ["127.0.0.1:18090:8090"]
 
+  # Unified full-stack studio UI (UI -> S3 -> Cron -> LakeSail -> Polyglot -> Branches): http://127.0.0.1:18092
+  studio:
+    profiles: [studio]
+    <<: *app
+    depends_on: { sail-live: { condition: service_healthy } }
+    environment:
+      <<: *catalog
+      EXT_SAIL_REMOTE: sc://sail-live:50051
+    volumes: ["../transforms:/app/transforms:ro"]
+    command: ["python", "-W", "ignore", "-m", "exectable.studio", "0.0.0.0"]
+    ports: ["127.0.0.1:18092:8090"]
+
   # Sail records jobs, stages and tasks in its system tables only when it runs as a cluster.
   sail-live:
-    profiles: [live, patched]
+    profiles: [live, patched, studio]
     extends: { service: sail }
     environment: { SAIL_MODE: local-cluster }
     ports: !override []

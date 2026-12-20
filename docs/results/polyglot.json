@@ -1,0 +1,52 @@
+{
+  "title": "Language-agnostic polyglot transforms on Iceberg branches",
+  "steps": [
+    {
+      "claim": "All five runtimes are available in the executor image",
+      "ok": true,
+      "detail": "{\"sql\": true, \"wasm\": true, \"python\": true, \"node\": true, \"bash\": true}"
+    },
+    {
+      "claim": "Rust WASM builds the baseline table and attaches its signed Puffin bundle",
+      "ok": true,
+      "detail": "59 anomalies in 533 ms"
+    },
+    {
+      "claim": "SQL produces bit-for-bit identical rows to Rust WASM on branch lang_sql",
+      "ok": true,
+      "detail": "diff=0, rows=59, 198 ms, version=1.0.0-sql"
+    },
+    {
+      "claim": "PYTHON produces bit-for-bit identical rows to Rust WASM on branch lang_python",
+      "ok": true,
+      "detail": "diff=0, rows=59, 729 ms, version=1.0.0-py"
+    },
+    {
+      "claim": "NODE produces bit-for-bit identical rows to Rust WASM on branch lang_node",
+      "ok": true,
+      "detail": "diff=0, rows=59, 368 ms, version=1.0.0-node"
+    },
+    {
+      "claim": "BASH produces bit-for-bit identical rows to Rust WASM on branch lang_bash",
+      "ok": true,
+      "detail": "diff=0, rows=59, 191 ms, version=1.0.0-bash"
+    },
+    {
+      "claim": "Fast-forwarding a language branch swaps the table's active runtime atomically",
+      "ok": true,
+      "detail": "main now runs 1.0.0-py (python)"
+    },
+    {
+      "claim": "Manifest cron schedule tracks freshness and maps to AWS EventBridge",
+      "ok": true,
+      "detail": "now.due=False, +6m.due=True, eb=cron(*/5 * * * ? *)"
+    }
+  ],
+  "timings_ms": {
+    "rust_wasm": 533,
+    "sql": 198,
+    "python": 729,
+    "node": 368,
+    "bash": 191
+  }
+}

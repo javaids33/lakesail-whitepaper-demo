@@ -1,0 +1,21 @@
+{
+  "name": "polyglot_anomalies_node",
+  "version": "1.0.0-node",
+  "kind": "exec",
+  "runtime": "node",
+  "protocol": "jsonl",
+  "entrypoint": "transform.mjs",
+  "target": "iot.anomalies",
+  "schedule": "cron(*/5 * * * ? *)",
+  "output_schema": {
+    "reading_id": "string",
+    "sensor": "string",
+    "value": "float64",
+    "z_score": "float64"
+  },
+  "inputs": {"readings": "iot.sensor_readings"},
+  "gates": [
+    {"check": "unique", "column": "reading_id"},
+    {"check": "not_null", "column": "z_score"}
+  ]
+}

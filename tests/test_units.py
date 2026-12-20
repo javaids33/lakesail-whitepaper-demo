@@ -4,7 +4,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pyiceberg.table.puffin import PuffinFile
 
-from exectable import product, puffin, sail, sandbox
+from exectable import cron, product, puffin, runner, sail, sandbox
 from exectable.bundle import Bundle, UntrustedBundle, from_job, public_id, sign, to_job, verify
 from exectable.demo import TRANSFORMS
 
@@ -132,3 +132,53 @@ def test_one_bundle_can_build_many_tables(revenue):
     query = sail.bind(mart.files["daily_revenue.sql"].decode(), product.names(mart),
                       {"orders": 1, "clean_orders": 2})
     assert "FROM mart.clean_orders VERSION AS OF 2" in query
+
+
+def test_cron_schedules_unix_and_eventbridge():
+    import datetime as dt
+
+    now = dt.datetime(2026, 12, 20, 14, 17, 30, tzinfo=dt.timezone.utc)
+    assert cron.previous_fire("*/5 * * * *", now) == dt.datetime(2026, 12, 20, 14, 15, tzinfo=dt.timezone.utc)
+    assert cron.next_fire("*/5 * * * *", now) == dt.datetime(2026, 12, 20, 14, 20, tzinfo=dt.timezone.utc)
+    assert cron.parse("0 6 * * *").eventbridge == "cron(0 6 * * ? *)"
+    assert cron.previous_fire("cron(0 6 * * ? *)", now) == dt.datetime(2026, 12, 20, 6, 0, tzinfo=dt.timezone.utc)
+    assert cron.next_fire("cron(0 6 * * ? *)", now) == dt.datetime(2026, 12, 21, 6, 0, tzinfo=dt.timezone.utc)
+    assert cron.parse("rate(15 minutes)").eventbridge == "rate(15 minutes)"
+
+    # Last ran at 14:10 -> missed 14:15 fire -> due
+    last_1410 = int(dt.datetime(2026, 12, 20, 14, 10, tzinfo=dt.timezone.utc).timestamp() * 1000)
+    last_1416 = int(dt.datetime(2026, 12, 20, 14, 16, tzinfo=dt.timezone.utc).timestamp() * 1000)
+    assert cron.is_due("*/5 * * * *", last_1410, now) is True
+    assert cron.is_due("*/5 * * * *", last_1416, now) is False
+    assert cron.is_due("*/5 * * * *", None, now) is True
+    st = cron.status("cron(*/5 * * * ? *)", last_1410, now)
+    assert st["due"] is True and st["eventbridge"] == "cron(*/5 * * * ? *)"
+
+
+def test_polyglot_runtimes_produce_identical_rows(detector):
+    sample = readings()
+    wasm_out = runner.execute(detector, {"readings": sample}).to_pylist()
+    avail = runner.available_runtimes()
+    for name in ("python", "node", "bash"):
+        if not avail.get(name):
+            continue
+        bundle = Bundle.from_dir(TRANSFORMS / "polyglot_anomalies" / name)
+        out = runner.execute(bundle, {"readings": sample}).to_pylist()
+        assert out == wasm_out, f"{name} differed from Rust WASM: {out} != {wasm_out}"
+
+
+def test_polyglot_runner_strips_host_secrets(monkeypatch):
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "super-secret-value")
+    bundle = Bundle({
+        "manifest.json": (
+            b'{"name":"envcheck","version":"1.0.0","kind":"exec","runtime":"python",'
+            b'"protocol":"jsonl","entrypoint":"t.py","target":"t.x",'
+            b'"output_schema":{"leaked":"string"}}'
+        ),
+        "t.py": (
+            b'import json, os\n'
+            b'print(json.dumps({"leaked": os.environ.get("AWS_SECRET_ACCESS_KEY", "")}))\n'
+        ),
+    })
+    out = runner.execute(bundle, {}).to_pylist()
+    assert out == [{"leaked": ""}]

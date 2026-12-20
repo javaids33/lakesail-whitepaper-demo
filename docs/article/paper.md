@@ -181,8 +181,10 @@ To test the comparison itself, we altered the records in five ways, one at a tim
 | Signed code copied to a table it does not name | Refused |
 | New data after a rollback | Rollback stays until someone releases it |
 | Three tables copied to a second site | They refresh there from the code they carry |
+| Same outlier detector in 5 languages on Iceberg branches | SQL (198 ms), Rust-WASM (533 ms), Python (729 ms), Node.js (368 ms), Bash/awk (191 ms) — 0 row differences |
+| Manifest cron schedule (`cron(*/5 * * * ? *)`) | Evaluates freshness locally and maps 1:1 to AWS EventBridge Scheduler |
 
-In total 84 checks pass: 38 for the storage-triggered flow, 12 for scheduled runs and A/B validation, 6 for access, 6 for checks after publishing, 10 for a single table on Sail, 7 for a
+In total 92 integration checks + 18 unit tests pass: 38 for the storage-triggered flow, 12 for scheduled runs and A/B validation, 8 for 5-language polyglot branches and manifest cron schedules, 6 for access, 6 for checks after publishing, 10 for a single table on Sail, 7 for a
 WebAssembly runtime and 5 for the second site.
 
 ### A bug found on the way
@@ -287,11 +289,11 @@ recognise it, and that tools must not lose it.
 | apache/iceberg, `format/puffin-spec.md` | A blob type for table code, such as `table-code-v1`: package layout, signature, recorded inputs | Not proposed. Needs a vote |
 | apache/iceberg, `format/spec.md` | Writers that replace a statistics file or compact a table carry the code forward. Reading a table never runs it | Not proposed. Needs a vote |
 | apache/iceberg, `StandardBlobTypes.java` | Add the type | After the vote |
-| apache/iceberg, Spark statistics action | Keep blobs it did not recompute | Draft [#19609](https://github.com/apache/iceberg/pull/19609), Spark 4.2 only |
+| apache/iceberg, Spark statistics action | Keep blobs it did not recompute | Open (ready for review) [#19609](https://github.com/apache/iceberg/pull/19609), Spark 4.2, all CI green |
 | apache/iceberg, compaction | Copy the code to the new snapshot | Not started |
-| apache/iceberg-python | Open tables with unknown blob types | [#4936](https://github.com/apache/iceberg-python/pull/4936), approved, not merged |
+| apache/iceberg-python | Open tables with unknown blob types | **Merged** [#4936](https://github.com/apache/iceberg-python/pull/4936) |
 | apache/iceberg-python | Functions to attach and read table code | Not started |
-| lakehq/sail | Keep blobs when computing statistics | [#3374](https://github.com/lakehq/sail/pull/3374), awaiting review |
+| lakehq/sail | Keep blobs when computing statistics | Open [#3374](https://github.com/lakehq/sail/pull/3374), bot review fixed, awaiting maintainer CI approval |
 | lakehq/sail | Keep the code through compaction. Commands to attach and run it | Not started |
 | trinodb/trino | `ANALYZE` already keeps blobs listed in table metadata. Compaction needs the same rule | Not started |
 | S3 Tables | Managed maintenance follows the same rule | AWS only, not open source |
@@ -348,4 +350,6 @@ docker compose -f deploy/compose.yaml -f deploy/trigger.yaml --profile triggered
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.schedule_demo
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.access_demo
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.validate_demo
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.polyglot_demo
+docker compose -f deploy/compose.yaml --profile studio up -d --build studio  # http://127.0.0.1:18092
 ```

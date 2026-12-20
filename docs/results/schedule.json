@@ -5,12 +5,12 @@
       {
         "claim": "With nothing new, it exits without starting Sail",
         "ok": true,
-        "detail": "1.1 s"
+        "detail": "1.8 s"
       },
       {
         "claim": "With new orders, it starts its own Sail, runs the SQL found on the table and exits",
         "ok": true,
-        "detail": "1.6 s in all, 164 ms to start Sail"
+        "detail": "1.5 s in all, 199 ms to start Sail"
       },
       {
         "claim": "Only that section of the bucket was touched",
@@ -20,7 +20,7 @@
       {
         "claim": "The other section has a WASM program, which runs without Sail",
         "ok": true,
-        "detail": "2.8 s in all"
+        "detail": "1.6 s in all"
       },
       {
         "claim": "Both results reproduce row for row from the code on the tables",

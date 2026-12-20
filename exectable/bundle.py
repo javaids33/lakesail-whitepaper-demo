@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 MANIFEST = "manifest.json"
-KINDS = ("sql", "wasm")
+KINDS = ("sql", "wasm", "exec")
 
 
 class UntrustedBundle(Exception):
@@ -51,6 +51,26 @@ class Bundle:
     @property
     def gates(self) -> list[dict]:
         return self.manifest.get("gates", [])
+
+    @property
+    def after(self) -> list[dict]:
+        """Post-publish checks declared in the manifest."""
+        return self.manifest.get("after", [])
+
+    @property
+    def schedule(self) -> str | None:
+        """Optional cron / AWS EventBridge schedule expression carried by the table."""
+        return self.manifest.get("schedule")
+
+    @property
+    def runtime(self) -> str | None:
+        """Language runtime for `kind == 'exec'` (e.g. python, node, bash)."""
+        return self.manifest.get("runtime")
+
+    @property
+    def protocol(self) -> str:
+        """I/O wire protocol for `kind == 'exec'` (arrow, jsonl, tsv)."""
+        return self.manifest.get("protocol", "arrow")
 
     @property
     def entrypoint(self) -> bytes:

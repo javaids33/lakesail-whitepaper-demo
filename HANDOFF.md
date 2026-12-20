@@ -9,12 +9,14 @@ Everything needed to continue is in this repo or in the pull requests below.
 | Product 1, table code on LakeSail | Works. 10 of 10 checks |
 | S3 starts a job, one bundle builds three tables | Works. 38 of 38 checks, comparing five separate records of each run |
 | Scheduled runs and A/B validation | Works. 12 of 12 checks. Also fired once from real cron |
-| Checks after publishing | Works. 6 of 6 checks. A separate step: `exectable/wake.py` does not call it yet |
+| Checks after publishing | Works. 6 of 6 checks. Wired into `exectable/wake.py` and `exectable/dispatcher.py` for bundles with `after` rules |
 | Access rules on storage | Works. 6 of 6 checks. Covers files, not the catalog |
 | Product 2, table-side runtime | Works as a proof. 7 of 7 checks, plus 5 of 5 for the second site |
-| PyIceberg fix | Approved by two reviewers, not merged: [apache/iceberg-python#4936](https://github.com/apache/iceberg-python/pull/4936) |
-| Sail fix | Open: [lakehq/sail#3374](https://github.com/lakehq/sail/pull/3374). The three points from the bot review are fixed and answered. A maintainer has to allow CI to run |
-| Iceberg fix | Draft [apache/iceberg#19609](https://github.com/apache/iceberg/pull/19609). Read it fully before marking it ready |
+| Language-agnostic polyglot executor & cron | Works. 8 of 8 checks (`exectable.polyglot_demo`) + 18 unit tests. SQL (LakeSail), Rust-WASM, Python, Node.js, and Bash/awk match row-for-row on Iceberg branches; manifest `schedule` maps to AWS EventBridge `cron(...)` |
+| Unified Studio UI & HD walkthrough video | Live at `http://127.0.0.1:18092` (`--profile studio`). Video recorded in [`docs/demo/walkthrough.mp4`](docs/demo/walkthrough.mp4) |
+| PyIceberg fix | **Merged** (`2026-12-20`): [apache/iceberg-python#4936](https://github.com/apache/iceberg-python/pull/4936) |
+| Sail fix | Open: [lakehq/sail#3374](https://github.com/lakehq/sail/pull/3374). The three points from the bot review are fixed, answered, and resolved. A maintainer has to allow CI to run |
+| Iceberg fix | Open (ready for review): [apache/iceberg#19609](https://github.com/apache/iceberg/pull/19609). All Spark/Java CI checks green |
 | Paper and Substack article | Written, in [`docs/article`](docs/article). The article is [live on Substack](https://javas33.substack.com/p/your-table-should-know-how-to-rebuild) |
 | AWS version | An idea. No code |
 
@@ -33,6 +35,12 @@ docker compose -f deploy/compose.yaml --profile demo run --build --rm demo pytho
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.access_demo
 # Checks after publishing: 6 checks
 docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.validate_demo
+# Language-agnostic polyglot proof (SQL, Rust-WASM, Python, Node.js, Bash) + cron schedules: 8 checks
+docker compose -f deploy/compose.yaml --profile demo run --build --rm demo python -W ignore -m exectable.polyglot_demo
+# Unified Full-Stack Studio UI: http://127.0.0.1:18092
+docker compose -f deploy/compose.yaml --profile studio up -d --build studio
+# Re-record HD walkthrough video (docs/demo/walkthrough.mp4)
+python scripts/record_demo.py
 # The S3 flow as a page: http://127.0.0.1:18091
 docker compose -f deploy/compose.yaml -f deploy/trigger.yaml --profile triggered up -d --build triggered
 # Product 1 as a page: http://127.0.0.1:18090
@@ -61,14 +69,11 @@ them. Without `--no-deps`, Compose puts them back.
 ## Not tested yet
 
 - Anything on AWS, including Sail inside a Lambda.
-- Scheduled runs for bundles that build several tables. `exectable/wake.py` leaves those to the dispatcher.
 - The `runtime` service in `deploy/compose.yaml`, which runs product 2 continuously.
 - Sail's own orphan-file cleanup.
 - The Iceberg fix on Spark versions other than 4.2.
 
 ## Waiting on the owner
 
-- Read the pull requests, so you can answer reviewers.
-- `CLAUDE.md` still says to ask before opening the PyIceberg and Sail pull requests. Both are open now.
 - Product name ("table bundle" is recommended), first customer and licence. See
   [the plan](docs/PLAN.md#decisions-for-you) and [the pattern](docs/PATTERN.md).

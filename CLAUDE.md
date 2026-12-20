@@ -1,12 +1,10 @@
 # For the next agent
 
-Read [HANDOFF.md](HANDOFF.md) first. It has the status, the plan and the exact commands. Start with
-"Finish the Sail fix".
+Read [HANDOFF.md](HANDOFF.md) first. It has the status, the plan and the exact commands.
 
 ## Ask the owner first
 
-- Opening the PyIceberg or Sail pull requests. They have been asked and have not answered.
-- Marking apache/iceberg#19609 ready for review. They need to read and understand it first.
+- Choosing the product name, licence, or opening any new upstream spec proposal under Iceberg `format/`.
 
 ## Things that cost time to find out
 

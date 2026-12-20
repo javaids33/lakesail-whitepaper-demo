@@ -25,7 +25,7 @@ from pathlib import Path
 from pyiceberg.catalog import Catalog
 from pyiceberg.exceptions import NoSuchTableError
 
-from exectable import product
+from exectable import cron, product, runtime, sail, validate
 from exectable import tablecode as tc
 from exectable.bundle import Bundle, UntrustedBundle, from_job, verify
 from exectable.common import GateFailed, pin_inputs, read_pins
@@ -52,6 +52,12 @@ class Log:
 class Dispatcher:
     def __init__(self, catalog: Catalog, trust_file: Path, log: Log):
         self.catalog, self.trust_file, self.log = catalog, trust_file, log
+        self._lock_guard = threading.Lock()
+        self._locks: dict[str, threading.Lock] = {}
+
+    def _lock_for(self, key: str) -> threading.Lock:
+        with self._lock_guard:
+            return self._locks.setdefault(key, threading.Lock())
 
     @property
     def trusted(self) -> set[str]:
@@ -144,8 +150,35 @@ class Dispatcher:
                     code = tc.find(table)
                 except Exception:  # no code, or a table this client cannot read
                     continue
-                if code.properties.get("kind") == "sql" and "output" in code.properties:
+                if code.properties.get("kind") in ("sql", "wasm", "exec"):
                     yield ".".join(identifier), table, code
+
+    def tick_schedules(self) -> int:
+        """Evaluate cron schedules on every bundled table and run those that are due."""
+        triggered = 0
+        seen: set[str] = set()
+        for table_name, table, code in self.bundled_tables():
+            try:
+                bundle = code.verified(self.trusted)
+            except UntrustedBundle as exc:
+                self.log("refused", reason=str(exc), table=table_name)
+                continue
+            if bundle.sha256 in seen or not bundle.schedule:
+                continue
+            seen.add(bundle.sha256)
+            if table_name not in bundle.targets:
+                continue
+            if any(self.catalog.load_table(t).properties.get(tc.HOLD) == "true" for t in bundle.targets):
+                continue
+            snap = table.current_snapshot()
+            if not cron.is_due(bundle.schedule, snap.timestamp_ms if snap else None):
+                continue
+            source = {"trigger": "cron", "schedule": bundle.schedule, "table": table_name}
+            self.log("event", **source)
+            keep = ("sha256", "version", "kind", "signer", "signature")
+            self.run(bundle, {k: code.properties[k] for k in keep if k in code.properties}, source)
+            triggered += 1
+        return triggered
 
     def split(self, bundle: Bundle) -> bool:
         """Putting an old bundle back on one table of a schema must not rebuild the others."""
@@ -163,22 +196,53 @@ class Dispatcher:
         return False
 
     def run(self, bundle: Bundle, signed: dict, source: dict) -> None:
+        lock_key = ",".join(sorted(bundle.targets))
+        with self._lock_for(lock_key):
+            self._run_locked(bundle, signed, source)
+
+    def _run_locked(self, bundle: Bundle, signed: dict, source: dict) -> None:
         from pyspark.sql import SparkSession
 
         run_id = uuid.uuid4().hex[:12]
+        common = {"run": run_id, "version": bundle.version, "sha256": bundle.sha256}
+        if bundle.kind in ("wasm", "exec"):
+            self.log("started", engine=bundle.runtime or bundle.kind, targets=bundle.targets, **common, **source)
+            try:
+                done = runtime.run(self.catalog, bundle, signed)
+            except GateFailed as exc:
+                self.log("stopped", reason=str(exc), **common)
+            except Exception as exc:
+                self.log("failed", reason=f"{type(exc).__name__}: {exc}".splitlines()[0][:300], **common)
+            else:
+                self.log("published", snapshots={done.target: str(done.snapshot_id)},
+                         rows={done.target: done.rows}, **common)
+            return
+
         # One Sail session per run, so that Sail's own job records can be tied to it.
         spark = SparkSession.builder.remote(SAIL_REMOTE).create()
-        common = {"run": run_id, "version": bundle.version, "sha256": bundle.sha256}
         self.log("started", sail_session=spark.session_id, targets=bundle.targets, **common, **source)
         try:
-            result = product.run(spark, self.catalog, bundle, signed, run_id)
+            if len(bundle.outputs) > 1 or "output" in signed or "outputs" in bundle.manifest:
+                result = product.run(spark, self.catalog, bundle, signed, run_id)
+                snapshots = {k: str(v) for k, v in result.snapshots.items()}
+                rows = result.rows
+            else:
+                done = sail.run(spark, self.catalog, bundle, signed)
+                snapshots = {done.target: str(done.snapshot_id)}
+                rows = {done.target: done.rows}
+                if bundle.after:
+                    issues = validate.problems(spark, self.catalog, done.target, self.trusted)
+                    if issues:
+                        restored = validate.undo(spark, self.catalog, done.target)
+                        self.log("rolled_back", table=done.target, snapshot=str(restored),
+                                 problems=issues, **common)
+                        return
         except GateFailed as exc:
             self.log("stopped", reason=str(exc), **common)
         except Exception as exc:
             self.log("failed", reason=f"{type(exc).__name__}: {exc}".splitlines()[0][:300], **common)
         else:
-            self.log("published", snapshots={k: str(v) for k, v in result.snapshots.items()},
-                     rows=result.rows, **common)
+            self.log("published", snapshots=snapshots, rows=rows, **common)
 
 
 def request_id(record: dict) -> str | None:

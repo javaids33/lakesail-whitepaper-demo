@@ -106,11 +106,16 @@ Not every recipe is SQL. Some need a real program. But running a stranger's prog
 on almost any computer, and it can only touch what you hand it. Mine get the input data and nothing else: no internet
 and no other files.
 
-I wrote those programs in **Rust** because it packs into a small box with nothing extra to install, about 870 KB here.
-But the recipe doesn't care. Other languages can be packed the same way, though I have only tried Rust. The box runs
-beside Sail, not inside it.
+I wrote the first compiled programs in **Rust** because it packs into a small box with nothing extra to install, about
+870 KB here. To prove the recipe truly doesn't care about the language, I later built a language-agnostic runner and ran
+the **exact same anomaly detector in five languages** — SQL on LakeSail, Rust in WASM, Python (Arrow IPC), Node.js, and
+Bash/awk — each on its own Iceberg branch. All five produced bit-for-bit identical rows (`0` differences).
 
 That is the point of both choices. No single company, engine or language should own the idea.
+
+![Full-stack Studio control plane showing all 5 languages matching with 0 differences across Iceberg branches, live S3 objects, and decoded Puffin blobs](../demo/studio-preview.png)
+
+*A full walkthrough video of all six layers running live (UI, Cron, Iceberg REST, LakeSail, the 5-language sandbox, Git-style branches, and MinIO S3) is in the repo at [`docs/demo/walkthrough.mp4`](../demo/walkthrough.mp4).*
 
 ## Block 4: wake up, run, close
 
@@ -118,11 +123,13 @@ Many data systems keep a machine running all day, waiting for work. This doesn't
 
 ![A timer says do sales at 2 a.m. A small program wakes, reads the recipe on the table, cooks with Sail or in a sandbox, serves if the checks pass, and leaves. The whole visit takes about two seconds](wake-run-close.png)
 
-The timer knows two things: *when* to go and *which part* of the lake to visit. Everything else is on the tables.
+The timer knows two things: *when* to check and *which part* of the lake to visit. Everything else — including the
+table's own cron refresh cadence (e.g. `cron(*/5 * * * ? *)`, the same syntax AWS EventBridge uses) — lives inside the
+table's manifest, just like a materialized view refresh schedule.
 
-I tested this with a basic timer. A small program woke up, found a sales table with new orders, started Sail, ran the
-recipe it found there, checked the result, published it and left. **It took about two seconds, and nothing was left
-running.** When there was nothing new, it left without starting Sail at all.
+I tested this with a basic timer. A small program woke up, found a sales table with new orders (or a due cron schedule),
+started Sail, ran the recipe it found there, checked the result, published it and left. **It took about two seconds, and
+nothing was left running.** When nothing was stale or due, it left without starting Sail at all.
 
 It also works without a timer. In another test, new data arriving in storage started the work by itself.
 
@@ -159,8 +166,8 @@ I tried two bad days:
 - **Someone added a row by hand.** The table's recipe never made that row, so it stood out straight away.
 
 Both times, one command brought back the last good version, rows and recipe. It also paused automatic updates, so the next
-scheduled run would not bring the mistake back. For now I run this second check myself. Making the timer do it is the
-next job.
+scheduled run would not bring the mistake back. That post-publish check is now wired into the scheduled runner and the
+dispatcher whenever a table's manifest declares `after` rules.
 
 ### What a team could get out of this
 
@@ -257,12 +264,12 @@ not lose it. In short:
 
 - **Iceberg's rulebook** ([apache/iceberg](https://github.com/apache/iceberg)) needs an official entry for table code.
   This is the big one. It takes a public proposal and a vote.
-- **Iceberg's Java code** (same place) must stop erasing it. I have [a draft fix](https://github.com/apache/iceberg/pull/19609)
-  for one case.
+- **Iceberg's Java code** (same place) must stop erasing it. [My fix](https://github.com/apache/iceberg/pull/19609)
+  is open for review with all CI checks passing.
 - **PyIceberg**, the Python version, must open tables with entries it doesn't recognise.
-  [My fix](https://github.com/apache/iceberg-python/pull/4936) has been approved by a reviewer.
-- **Sail** must keep the recipe too. [My fix](https://github.com/lakehq/sail/pull/3374) is waiting for review. After
-  that, a built-in "run this table" command would make it a true cook.
+  **[My fix](https://github.com/apache/iceberg-python/pull/4936) is now merged!**
+- **Sail** must keep the recipe too. [My fix](https://github.com/lakehq/sail/pull/3374) is open and waiting for a
+  maintainer to run CI. After that, a built-in "run this table" command would make it a true cook.
 - **Amazon** would have to make S3 Tables' automatic clean-up respect the recipe. Only Amazon can do that.
 
 The full list, file by file, is in
@@ -289,7 +296,7 @@ standard Iceberg REST catalog and MinIO as the S3-style store.
 - **Timer to finished table:** 1.6 to 3.3 seconds with new data, or 5.8 with another test running at the same time
 - **New file in storage to three published tables:** 3 to 6 seconds
 - **Undoing a bad release, rows and recipe:** 32 to 65 milliseconds for one table
-- **Checks:** 84, all passing
+- **Checks:** 92 integration checks + 18 unit tests (110 total), including 5-language equivalence (SQL, Rust-WASM, Python, Node.js, Bash/awk) and manifest cron schedules, all passing
 
 These numbers show that it works. They are not a speed contest.
 

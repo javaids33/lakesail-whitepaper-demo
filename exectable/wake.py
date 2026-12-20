@@ -1,12 +1,14 @@
-"""One scheduled run: start, refresh the stale tables in one section of the lake, exit.
+"""One scheduled run: start, refresh stale or cron-due tables in one section, validate, exit.
 
-Any scheduler can fire it. The scheduler knows a time and a section (a namespace, so a folder
-in the bucket). What to run is on the tables. Sail is started inside this process, and only
-if a table with SQL code needs it. WASM code runs in the sandbox without Sail.
+Any scheduler (cron, GitHub Actions, AWS EventBridge Scheduler) can fire it. The scheduler
+only knows a time and a section (namespace). What to run, its cron cadence, its quality gates,
+and its post-publish checks all live inside the table's signed Puffin manifest.
 
     0 2 * * *  python -m exectable.wake --section sales --trust <public key>
 
-Tables built by a bundle with several outputs are left to exectable.dispatcher.
+Supports single-table SQL, multi-table SQL bundles (`shop_mart`), WASM, and polyglot `exec`
+bundles (`python`, `node`, `bash`). Sail is started inside this process only when a SQL table
+or post-publish SQL check actually needs it.
 """
 from __future__ import annotations
 
@@ -16,10 +18,11 @@ import json
 import os
 import sys
 import time
+import uuid
 
 from pyiceberg.catalog import Catalog
 
-from exectable import config, runtime, sail
+from exectable import config, cron, product, runtime, sail, validate
 from exectable import tablecode as tc
 from exectable.bundle import Bundle, UntrustedBundle
 from exectable.common import pin_inputs, read_pins
@@ -56,9 +59,26 @@ def own_sail():
         server.stop()
 
 
-def stale_sql(catalog: Catalog, trusted: set[str], section: str) -> tuple[list[tuple[Bundle, dict]], bool]:
-    """The stale tables, and whether every table could be read."""
-    found, ok = [], True
+def _reason_to_run(catalog: Catalog, table, bundle: Bundle, code: tc.AttachedCode, *, force: bool) -> str | None:
+    if force:
+        return "forced"
+    pins = pin_inputs(catalog, bundle)
+    stored = {alias: read_pins(code.properties).get(alias) for alias in bundle.inputs}
+    if stored != pins:
+        return "inputs_changed"
+    if bundle.schedule:
+        snap = table.current_snapshot()
+        if cron.is_due(bundle.schedule, snap.timestamp_ms if snap else None):
+            return f"schedule_due({bundle.schedule})"
+    return None
+
+
+def stale_sql(
+    catalog: Catalog, trusted: set[str], section: str, *, force: bool = False,
+) -> tuple[list[tuple[Bundle, dict, str]], bool]:
+    """Stale or cron-due SQL bundles (single-table or multi-table), deduplicated by bundle hash."""
+    found: dict[str, tuple[Bundle, dict, str]] = {}
+    ok = True
     for identifier in catalog.list_tables(section):
         name = ".".join(identifier)
         try:
@@ -76,32 +96,51 @@ def stale_sql(catalog: Catalog, trusted: set[str], section: str) -> tuple[list[t
             ok = False
             say("failed", table=name, reason=f"{type(exc).__name__}: {exc}".splitlines()[0][:300])
             continue
-        if bundle.targets != [name]:
-            say("skipped", table=name, reason=f"this code builds {', '.join(bundle.targets)}")
-        elif pin_inputs(catalog, bundle) != read_pins(code.properties):
-            found.append((bundle, code.properties))
-    return found, ok
+        if name not in bundle.targets:
+            say("refused", table=name, reason=f"this code builds {', '.join(bundle.targets)}")
+            continue
+        if any(catalog.load_table(t).properties.get(tc.HOLD) == "true" for t in bundle.targets):
+            say("skipped", table=name, reason="on hold")
+            continue
+        reason = _reason_to_run(catalog, table, bundle, code, force=force)
+        if reason and bundle.sha256 not in found:
+            found[bundle.sha256] = (bundle, code.properties, reason)
+    return list(found.values()), ok
 
 
-def wake(catalog: Catalog, trusted: set[str], section: str) -> bool:
+def wake(catalog: Catalog, trusted: set[str], section: str, *, force: bool = False) -> bool:
     """Returns False if a table could not be refreshed. It then keeps its previous version."""
-    stale, ok = stale_sql(catalog, trusted, section)
+    stale, ok = stale_sql(catalog, trusted, section, force=force)
     if stale:
         started = time.perf_counter()
         with own_sail() as spark:
             say("sail started", ms=round((time.perf_counter() - started) * 1000))
-            for bundle, signed in stale:
+            for bundle, signed, reason in stale:
                 try:
-                    done = sail.run(spark, catalog, bundle, signed)
+                    if len(bundle.outputs) > 1:
+                        run_id = uuid.uuid4().hex[:12]
+                        done = product.run(spark, catalog, bundle, signed, run_id)
+                        for target in bundle.targets:
+                            say("refreshed", table=target, engine="sail", version=done.version,
+                                rows=done.rows[target], run=run_id, reason=reason)
+                    else:
+                        done = sail.run(spark, catalog, bundle, signed)
+                        say("refreshed", table=done.target, engine="sail", version=done.version,
+                            rows=done.rows, ms=done.timings_ms, reason=reason)
+                        if bundle.after:
+                            issues = validate.problems(spark, catalog, done.target, trusted)
+                            if issues:
+                                restored = validate.undo(spark, catalog, done.target)
+                                ok = False
+                                say("rolled_back", table=done.target, snapshot=str(restored),
+                                    problems=issues)
                 except Exception as exc:  # one table must not stop the others
                     ok = False
                     say("failed", table=bundle.targets[0], reason=str(exc).splitlines()[0][:300])
-                else:
-                    say("refreshed", table=done.target, engine="sail", version=done.version,
-                        rows=done.rows, ms=done.timings_ms)
         say("sail stopped")
     for done in runtime.tick(catalog, trusted, section):
-        say("refreshed", table=done.target, engine="wasm", version=done.version, rows=done.rows,
+        engine = tc.find(catalog.load_table(done.target)).properties.get("kind", "wasm")
+        say("refreshed", table=done.target, engine=engine, version=done.version, rows=done.rows,
             ms=done.timings_ms)
     return ok
 
@@ -110,10 +149,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--section", required=True, help="namespace to refresh")
     parser.add_argument("--trust", action="append", required=True, help="Ed25519 public key (hex)")
+    parser.add_argument("--force", action="store_true", help="refresh even if inputs and schedule are current")
     args = parser.parse_args()
     started = time.perf_counter()
     say("woke up", section=args.section)
-    ok = wake(config.load_catalog(), set(args.trust), args.section)
+    ok = wake(config.load_catalog(), set(args.trust), args.section, force=args.force)
     say("done", ms=round((time.perf_counter() - started) * 1000))
     sys.exit(0 if ok else 1)
 

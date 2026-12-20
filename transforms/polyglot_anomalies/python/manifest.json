@@ -1,0 +1,15 @@
+{
+  "name": "polyglot_anomalies_python",
+  "version": "1.0.0-py",
+  "kind": "exec",
+  "runtime": "python",
+  "protocol": "arrow",
+  "entrypoint": "transform.py",
+  "target": "iot.anomalies",
+  "schedule": "cron(*/5 * * * ? *)",
+  "inputs": {"readings": "iot.sensor_readings"},
+  "gates": [
+    {"check": "unique", "column": "reading_id"},
+    {"check": "not_null", "column": "z_score"}
+  ]
+}

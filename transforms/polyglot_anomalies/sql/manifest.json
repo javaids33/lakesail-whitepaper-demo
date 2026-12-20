@@ -1,0 +1,13 @@
+{
+  "name": "polyglot_anomalies_sql",
+  "version": "1.0.0-sql",
+  "kind": "sql",
+  "entrypoint": "transform.sql",
+  "target": "iot.anomalies",
+  "schedule": "cron(*/5 * * * ? *)",
+  "inputs": {"readings": "iot.sensor_readings"},
+  "gates": [
+    {"check": "unique", "column": "reading_id"},
+    {"check": "not_null", "column": "z_score"}
+  ]
+}

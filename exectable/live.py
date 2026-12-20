@@ -36,6 +36,9 @@ class Recorder:
         self.log.append(query)
         return self.session.sql(query)
 
+    def __getattr__(self, name: str):
+        return getattr(self.session, name)
+
 
 def connect(remote: str):
     from pyspark.sql import SparkSession
