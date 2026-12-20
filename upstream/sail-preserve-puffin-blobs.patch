@@ -1,8 +1,8 @@
 diff --git a/crates/sail-iceberg/src/io/puffin.rs b/crates/sail-iceberg/src/io/puffin.rs
-index 514ab38f..1fd92580 100644
+index 514ab38f4..4466d6681 100644
 --- a/crates/sail-iceberg/src/io/puffin.rs
 +++ b/crates/sail-iceberg/src/io/puffin.rs
-@@ -20,3 +20,74 @@ pub(crate) fn append_puffin_footer(
+@@ -20,3 +20,86 @@ pub(crate) fn append_puffin_footer(
      bytes.extend_from_slice(PUFFIN_MAGIC);
      Ok(i64::from(footer_size) + 16)
  }
@@ -32,6 +32,11 @@ index 514ab38f..1fd92580 100644
 +        .and_then(|size| trailer.checked_sub(size))
 +        .filter(|start| bytes[..*start].ends_with(PUFFIN_MAGIC))
 +        .ok_or_else(|| invalid("bad footer size"))?;
++    // Blobs sit between the magic of the file and the magic of the footer.
++    let magic = PUFFIN_MAGIC.len();
++    let body = bytes
++        .get(magic..start - magic)
++        .ok_or_else(|| invalid("bad footer size"))?;
 +    let mut footer: serde_json::Value = serde_json::from_slice(&bytes[start..trailer])
 +        .map_err(|error| DataFusionError::External(Box::new(error)))?;
 +    let Some(serde_json::Value::Array(blobs)) =
@@ -45,7 +50,10 @@ index 514ab38f..1fd92580 100644
 +            let position = |key: &str| blob[key].as_u64().and_then(|v| usize::try_from(v).ok());
 +            let payload = position("offset")
 +                .zip(position("length"))
-+                .and_then(|(offset, length)| bytes.get(offset..offset.checked_add(length)?))
++                .and_then(|(offset, length)| {
++                    let offset = offset.checked_sub(magic)?;
++                    body.get(offset..offset.checked_add(length)?)
++                })
 +                .ok_or_else(|| invalid("blob out of bounds"))?
 +                .to_vec();
 +            Ok((blob, payload))
@@ -70,15 +78,19 @@ index 514ab38f..1fd92580 100644
 +
 +        assert!(read_puffin_blobs(&bytes[1..]).is_err());
 +        assert!(read_puffin_blobs(b"PFA1").is_err());
-+        let mut out_of_bounds = PUFFIN_MAGIC.to_vec();
-+        let blob = serde_json::json!({"type": "custom-v1", "offset": 4, "length": 7000});
-+        append_puffin_footer(&mut out_of_bounds, vec![blob])?;
-+        assert!(read_puffin_blobs(&out_of_bounds).is_err());
++        // Past the end, over the leading magic, over the footer magic, and inside the footer.
++        for (offset, length) in [(4, 7000), (0, 4), (4, 8), (15, 2)] {
++            let mut bytes = PUFFIN_MAGIC.to_vec();
++            bytes.extend_from_slice(b"payload");
++            let blob = serde_json::json!({"type": "custom-v1", "offset": offset, "length": length});
++            append_puffin_footer(&mut bytes, vec![blob])?;
++            assert!(read_puffin_blobs(&bytes).is_err());
++        }
 +        Ok(())
 +    }
 +}
 diff --git a/crates/sail-iceberg/src/procedure/stats.rs b/crates/sail-iceberg/src/procedure/stats.rs
-index 597ca967..4876dedb 100644
+index 597ca9672..4876dedb3 100644
 --- a/crates/sail-iceberg/src/procedure/stats.rs
 +++ b/crates/sail-iceberg/src/procedure/stats.rs
 @@ -158,6 +158,7 @@ impl ComputeStats {
@@ -90,7 +102,7 @@ index 597ca967..4876dedb 100644
                      metadata,
                      snapshot,
 diff --git a/crates/sail-iceberg/src/procedure/stats/table.rs b/crates/sail-iceberg/src/procedure/stats/table.rs
-index 3058ec81..86263857 100644
+index 3058ec81d..747cb9a23 100644
 --- a/crates/sail-iceberg/src/procedure/stats/table.rs
 +++ b/crates/sail-iceberg/src/procedure/stats/table.rs
 @@ -7,11 +7,13 @@ use datafusion::common::{DataFusionError, Result, plan_datafusion_err, plan_err}
@@ -116,7 +128,7 @@ index 3058ec81..86263857 100644
      url: &Url,
      metadata: &TableMetadata,
      snapshot: &Snapshot,
-@@ -174,6 +177,33 @@ pub(super) async fn compute(
+@@ -174,6 +177,34 @@ pub(super) async fn compute(
          descriptors.push(descriptor);
          blob_metadata.push(blob);
      }
@@ -126,15 +138,16 @@ index 3058ec81..86263857 100644
 +        .iter()
 +        .find(|file| file.snapshot_id == snapshot.snapshot_id())
 +    {
-+        let same =
-+            |a: &BlobMetadata, b: &BlobMetadata| a.r#type == b.r#type && a.fields == b.fields;
 +        let computed = blob_metadata.len();
-+        let (storage, object) = store.resolve(&existing.statistics_path)?;
++        let (storage, object) = store.statistics_object(ctx, &existing.statistics_path)?;
 +        let content = storage.get(&object).await?.bytes().await?;
 +        for (mut descriptor, payload) in read_puffin_blobs(&content)? {
 +            let blob: BlobMetadata = serde_json::from_value(descriptor.clone())
 +                .map_err(|e| DataFusionError::External(Box::new(e)))?;
-+            if blob_metadata[..computed].iter().any(|new| same(new, &blob)) {
++            if blob_metadata[..computed]
++                .iter()
++                .any(|new| new.r#type == blob.r#type && new.fields == blob.fields)
++            {
 +                continue;
 +            }
 +            descriptor["offset"] = bytes.len().into();
@@ -142,7 +155,7 @@ index 3058ec81..86263857 100644
 +            descriptors.push(descriptor);
 +            // Some readers reject blob types they do not know, so a blob that its writer left out
 +            // of the table metadata stays out.
-+            if existing.blob_metadata.iter().any(|old| same(old, &blob)) {
++            if existing.blob_metadata.contains(&blob) {
 +                blob_metadata.push(blob);
 +            }
 +        }
@@ -151,7 +164,7 @@ index 3058ec81..86263857 100644
      Ok((
          StatisticsFile {
 diff --git a/python/pysail/tests/_dev/spark/iceberg/test_iceberg_stats.py b/python/pysail/tests/_dev/spark/iceberg/test_iceberg_stats.py
-index 316a6328..f2a718d3 100644
+index 316a63286..341836142 100644
 --- a/python/pysail/tests/_dev/spark/iceberg/test_iceberg_stats.py
 +++ b/python/pysail/tests/_dev/spark/iceberg/test_iceberg_stats.py
 @@ -68,7 +68,8 @@ def test_table_stats_snapshot_schema_and_sketches(spark, tmp_path):
@@ -164,7 +177,7 @@ index 316a6328..f2a718d3 100644
          assert _blobs(files[latest])[1][0] == 5
          for args, error in [
              ("snapshot_id => -42", "Snapshot not found"),
-@@ -85,6 +86,53 @@ def test_table_stats_snapshot_schema_and_sketches(spark, tmp_path):
+@@ -85,6 +86,59 @@ def test_table_stats_snapshot_schema_and_sketches(spark, tmp_path):
          spark.sql(f"DROP TABLE IF EXISTS {name}")
  
  
@@ -182,7 +195,7 @@ index 316a6328..f2a718d3 100644
 +        content = stats.read_bytes()
 +        start = len(content) - file["file-footer-size-in-bytes"]
 +        body, footer = content[:start], json.loads(content[start + 4 : -12])
-+        # Two blobs that are in the file but not in the table metadata.
++        # Two blobs that differ only in their properties. The table metadata lists the first.
 +        for payload in (b"first", b"second"):
 +            footer["blobs"].append(
 +                {
@@ -192,10 +205,15 @@ index 316a6328..f2a718d3 100644
 +                    "fields": [],
 +                    "offset": len(body),
 +                    "length": len(payload),
-+                    "properties": {"key": "value"},
++                    "properties": {"key": payload.decode()},
 +                }
 +            )
 +            body += payload
++        listed = {k: v for k, v in footer["blobs"][-2].items() if k not in {"offset", "length"}}
++        metadata_file = max((path / "metadata").glob("*.metadata.json"), key=lambda p: p.stat().st_mtime_ns)
++        metadata = json.loads(metadata_file.read_text())
++        metadata["statistics"][0]["blob-metadata"].append(listed)
++        metadata_file.write_text(json.dumps(metadata))
 +        encoded = json.dumps(footer).encode()
 +        stats.write_bytes(body + b"PFA1" + encoded + struct.pack("<ii", len(encoded), 0) + b"PFA1")
 +
@@ -207,10 +225,11 @@ index 316a6328..f2a718d3 100644
 +        blobs = json.loads(content[-file["file-footer-size-in-bytes"] + 4 : -12])["blobs"]
 +        custom = [b for b in blobs if b["type"] == "custom-v1"]
 +        assert [content[b["offset"] : b["offset"] + b["length"]] for b in custom] == [b"first", b"second"]
-+        assert all(b["properties"] == {"key": "value"} for b in custom)
++        assert [b["properties"] for b in custom] == [{"key": "first"}, {"key": "second"}]
 +        assert sorted(b["fields"] for b in blobs if b not in custom) == [[1], [2]]
-+        # They are still left out of the table metadata, where some readers would reject them.
-+        assert sorted(b["fields"] for b in file["blob-metadata"]) == [[1], [2]]
++        # The second is still left out of the table metadata, where some readers would reject it.
++        assert [b for b in file["blob-metadata"] if b["type"] == "custom-v1"] == [listed]
++        assert sorted(b["fields"] for b in file["blob-metadata"] if b != listed) == [[1], [2]]
 +    finally:
 +        spark.sql(f"DROP TABLE IF EXISTS {name}")
 +
@@ -218,3 +237,16 @@ index 316a6328..f2a718d3 100644
  @pytest.mark.parametrize("version", [2, 3])
  def test_partition_stats_full_incremental_and_reuse(spark, tmp_path, version):
      name = "partition_stats"
+@@ -353,7 +407,11 @@ def test_stats_custom_metadata_path_and_avro_ancestor(spark, tmp_path, directory
+         spark.sql(
+             f"ALTER TABLE {name} SET TBLPROPERTIES ('write.format.default'='avro', 'write.metadata.path'='{escape_sql_string_literal(configured)}')"
+         )
+-        ndv = _local_file_path(spark.sql(f"CALL system.compute_table_stats('{name}')").first()[0])
++        spark.sql(f"CALL system.compute_table_stats('{name}')").collect()
++        # The second call has to find the file of the first one to keep the sketch of `p`.
++        result = spark.sql(f"CALL system.compute_table_stats(table => '{name}', columns => array('id'))").first()
++        ndv = _local_file_path(result.statistics_file)
++        assert b'"fields":[2]' in ndv.read_bytes()
+         file = _local_file_path(spark.sql(f"CALL system.compute_partition_stats('{name}')").first()[0])
+         assert ndv.parent == file.parent == metadata
+         assert file.suffix == ".avro"
