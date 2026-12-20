@@ -13,7 +13,7 @@ working products plus a language-agnostic executor and live control plane. Every
 
 [![Executable Iceberg Tables 8-scene narrated walkthrough](docs/demo/walkthrough-preview.gif)](docs/demo/walkthrough.mp4)
 
-**[Watch the full 2m 21s narrated 1280×720 HD video with voiceover (`docs/demo/walkthrough.mp4`, 7 MB)](docs/demo/walkthrough.mp4)** — recorded live against Docker (MinIO S3, Iceberg REST, LakeSail `local-cluster`, Wasmtime Rust-WASM, Python, Node.js, and Bash/awk). Every scene shows exact **S3 GET/PUT files**, **live LakeSail SQL query results**, **Git-style Iceberg branches**, **embedded cron schedules**, and the **active Puffin executable**:
+**[Watch the full 2m 59s narrated 1280×720 HD video with voiceover (`docs/demo/walkthrough.mp4`, 7.3 MB)](docs/demo/walkthrough.mp4)** — recorded live against Docker (MinIO S3, Iceberg REST, LakeSail `local-cluster`, Wasmtime Rust-WASM, Python, Node.js, and Bash/awk). Every scene shows exact **S3 GET/PUT files**, **live LakeSail SQL query results**, **Git-style Iceberg branches**, **embedded cron schedules**, and the **active Puffin executable**:
 
 1. **Planned deploy (`v1.0.0-py`, Python):** Deploys `story.anomalies` (3 cols) on a WAP branch, attaches signed Python code + `cron(*/5 * * * ? *)` in S3 Puffin `.stats`, fast-forwards `main`.
 2. **Cron materialized-view refresh:** +400 readings land in MinIO -> scheduler reads the manifest cron schedule, **pulls `v1.0.0-py` directly from S3 Puffin `.stats`**, verifies Ed25519 signature, refreshes `main`.

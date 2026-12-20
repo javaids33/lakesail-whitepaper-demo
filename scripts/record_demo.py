@@ -9,6 +9,7 @@ everything into docs/demo/walkthrough.mp4 + docs/demo/walkthrough-preview.gif + 
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import shlex
 import shutil
@@ -88,7 +89,7 @@ SCENES = [
         "title": "Run the Exact Same Logic in 5 Languages on Parallel Iceberg Branches",
         "body": "SQL (LakeSail), Rust (WASM), Python (Arrow IPC), Node.js (JSONL), and Bash/awk (TSV) all execute against the same pinned snapshot on separate Iceberg branches.",
         "watch": "WATCH: 5-Language Parity Matrix confirms 0 row differences across all five languages.",
-        "voice": "Scene six. Proving the executable layer is completely language agnostic. We run the exact same four-column detector in LakeSail SQL, Rust WebAssembly, Python, Node JS, and Bash awk on five parallel Iceberg branches. LakeSail compares every branch with EXCEPT ALL: zero row differences across all five languages.",
+        "voice": "Scene six. Proving the executable layer is completely language-agnostic. We run the exact same four-column detector in LakeSail SQL, Rust WebAssembly, Python, Node JS, and Bash with awk on five parallel Iceberg branches. LakeSail compares every branch with EXCEPT ALL: zero row differences across all five languages.",
         "selector": "button:has-text('5. Verify All 5 Languages')",
         "card_s": 2.5,
         "hold_s": 6.5,
@@ -120,10 +121,38 @@ SCENES = [
 ]
 
 
-def synth_tts(text: str, out_wav: Path) -> float:
-    """Generate spoken narration WAV via Windows System.Speech and return duration in seconds."""
+NEURAL_VOICE = os.environ.get("DEMO_VOICE", "en-US-AvaNeural")
+
+
+def synth_tts(text: str, out_base: Path) -> tuple[Path | None, float]:
+    """Generate natural human female neural narration via edge-tts (falling back to Windows SAPI)."""
+    try:
+        import edge_tts
+
+        out_mp3 = out_base.with_suffix(".mp3")
+
+        async def _run() -> float:
+            comm = edge_tts.Communicate(text, NEURAL_VOICE, rate="+8%")
+            last_end_s = 0.0
+            with out_mp3.open("wb") as f:
+                async for chunk in comm.stream():
+                    if chunk["type"] == "audio":
+                        f.write(chunk["data"])
+                    elif chunk["type"] in ("WordBoundary", "SentenceBoundary"):
+                        end_s = (chunk["offset"] + chunk["duration"]) / 10_000_000.0
+                        if end_s > last_end_s:
+                            last_end_s = end_s
+            return last_end_s + 1.4
+
+        dur = asyncio.run(_run())
+        if out_mp3.exists() and out_mp3.stat().st_size > 0:
+            return out_mp3, max(dur, 3.0)
+    except Exception as exc:
+        print(f"edge-tts unavailable ({exc}), falling back to Windows SAPI")
+
     if os.name != "nt":
-        return 0.0
+        return None, 0.0
+    out_wav = out_base.with_suffix(".wav")
     ps_script = (
         "Add-Type -AssemblyName System.Speech; "
         "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
@@ -135,9 +164,9 @@ def synth_tts(text: str, out_wav: Path) -> float:
     )
     res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], capture_output=True)
     if res.returncode != 0 or not out_wav.exists():
-        return 0.0
+        return None, 0.0
     with wave.open(str(out_wav), "rb") as wf:
-        return wf.getnframes() / float(wf.getframerate())
+        return out_wav, wf.getnframes() / float(wf.getframerate())
 
 
 def wait_idle(page, timeout_s: float = 50.0) -> None:
@@ -188,12 +217,14 @@ def record() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         audio_tracks: list[tuple[float, Path]] = []
+        voice_files: dict[str, Path | None] = {}
         voice_durs: dict[str, float] = {}
         for sc in SCENES:
-            wav = tmp_dir / f"{sc['id']}.wav"
-            voice_durs[sc["id"]] = synth_tts(sc["voice"], wav)
-            if voice_durs[sc["id"]] > 0:
-                print(f"TTS {sc['id']}: {voice_durs[sc['id']]:.1f}s")
+            audio_path, dur = synth_tts(sc["voice"], tmp_dir / sc["id"])
+            voice_files[sc["id"]] = audio_path
+            voice_durs[sc["id"]] = dur
+            if dur > 0:
+                print(f"TTS ({NEURAL_VOICE}) {sc['id']}: {dur:.1f}s")
 
         with sync_playwright() as p:
             browser = None
@@ -224,9 +255,9 @@ def record() -> None:
 
             for sc in SCENES:
                 scene_t0 = time.monotonic() - t_start
-                wav = tmp_dir / f"{sc['id']}.wav"
-                if voice_durs[sc["id"]] > 0:
-                    audio_tracks.append((scene_t0 + 0.15, wav))
+                audio_path = voice_files[sc["id"]]
+                if audio_path is not None and voice_durs[sc["id"]] > 0:
+                    audio_tracks.append((scene_t0 + 0.15, audio_path))
 
                 # Show crisp chapter intro card
                 page.evaluate(
@@ -255,10 +286,12 @@ def record() -> None:
 
                 # Hold so the voiceover finishes cleanly AND viewers can read S3 + Query + Branches
                 elapsed = (time.monotonic() - t_start) - scene_t0
-                target_dur = max(sc["card_s"] + sc["hold_s"], voice_durs[sc["id"]] + 1.0)
+                target_dur = max(sc["card_s"] + sc["hold_s"], voice_durs[sc["id"]] + 2.0)
                 if target_dur > elapsed:
                     time.sleep(target_dur - elapsed)
 
+            # Give the final scene's audio tail generous breathing room before closing
+            time.sleep(2.5)
             video = page.video
             context.close()
             browser.close()
@@ -280,13 +313,15 @@ def record() -> None:
             ffmpeg_cmd += [
                 "-filter_complex", filter_str,
                 "-map", "0:v", "-map", "[aout]",
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", "-preset", "fast",
-                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+                "-vf", "scale=1280:720:flags=lanczos",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "26", "-preset", "slow",
+                "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart",
                 "/work/walkthrough.mp4",
             ]
         else:
             ffmpeg_cmd += [
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", "-preset", "fast",
+                "-vf", "scale=1280:720:flags=lanczos",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "26", "-preset", "slow",
                 "-movflags", "+faststart", "/work/walkthrough.mp4",
             ]
 
