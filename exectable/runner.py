@@ -1,19 +1,17 @@
-"""Language-agnostic sandboxed executor for executable table bundles.
+"""Language-agnostic executor for executable table bundles.
 
 Every non-SQL language follows the same contract:
   - Inputs are materialized read-only under `$IN_DIR` (`/in/<alias>.<ext>`)
   - Output table is written to stdout
-  - No host credentials, no AWS keys, no catalog tokens, strict timeout
+  - Host credentials are stripped and execution time is capped
 
-Supported runtimes:
-  - `wasm`:   WASI binary run in `wasmtime` (Arrow IPC in/out, fuel + memory capped)
-  - `python`: Python 3 subprocess (Arrow IPC or JSONL)
-  - `node`:   Node.js subprocess (JSONL)
-  - `bash`:   POSIX bash / awk subprocess (TSV or JSONL)
-
-The platform never cares which language wrote the transform: the result is always a
-PyArrow table that goes through the same Iceberg WAP branch, quality gates, Puffin
-bundle attachment, and atomic `main` fast-forward.
+Security boundary:
+  - `wasm`:   WASI binary run in `wasmtime` — strict zero-trust sandbox (no network,
+              no host filesystem, read-only `/in`, deterministic fuel + 512 MB memory cap).
+  - `exec`:   Isolated subprocess executor (`python`, `node`, `bash`) with stripped env,
+              timeout, and POSIX memory/CPU rlimits. For untrusted multi-tenant workloads,
+              run `exec` inside a dedicated `--network=none --read-only` container/microVM;
+              only `wasm` is a language-level kernel-independent sandbox on its own.
 """
 from __future__ import annotations
 
@@ -31,18 +29,28 @@ import pyarrow as pa
 import pyarrow.ipc as ipc
 
 from exectable import sandbox
-from exectable.bundle import Bundle
+from exectable.bundle import Bundle, validate_alias
 
 TIMEOUT_SECONDS = 30
+EXEC_MEMORY_LIMIT_BYTES = 1024 * 1024 * 1024  # 1 GiB virtual address space cap on POSIX
 
 ARROW_TYPES = {
     "string": pa.string(),
     "large_string": pa.large_string(),
     "int64": pa.int64(),
+    "long": pa.int64(),
     "int32": pa.int32(),
+    "int": pa.int32(),
     "float64": pa.float64(),
     "double": pa.float64(),
+    "float32": pa.float32(),
+    "float": pa.float32(),
     "bool": pa.bool_(),
+    "boolean": pa.bool_(),
+    "date32": pa.date32(),
+    "date": pa.date32(),
+    "timestamp": pa.timestamp("us"),
+    "binary": pa.binary(),
 }
 
 
@@ -79,14 +87,16 @@ def execute(bundle: Bundle, inputs: dict[str, pa.Table], timeout: int = TIMEOUT_
         in_dir.mkdir()
         code_dir.mkdir()
 
+        code_root = code_dir.resolve()
         for name, content in bundle.files.items():
             target = (code_dir / name).resolve()
-            if not str(target).startswith(str(code_dir.resolve())):
+            if not target.is_relative_to(code_root):
                 raise sandbox.TransformFailed(f"path escapes sandbox: {name!r}")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
 
         for alias, table in inputs.items():
+            validate_alias(alias)
             _write_input(in_dir, alias, table, protocol)
 
         # Strip every credential and secret from the child environment.
@@ -100,7 +110,10 @@ def execute(bundle: Bundle, inputs: dict[str, pa.Table], timeout: int = TIMEOUT_
         if os.name == "nt" and "SYSTEMROOT" in os.environ:
             minimal_env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
 
-        entry_path = code_dir / entry_name
+        entry_path = (code_dir / entry_name).resolve()
+        if not entry_path.is_relative_to(code_root):
+            raise sandbox.TransformFailed(f"entrypoint escapes sandbox: {entry_name!r}")
+        preexec = _posix_limits(timeout) if os.name == "posix" else None
         try:
             proc = subprocess.run(
                 [*cmd_prefix, str(entry_path)],
@@ -108,6 +121,7 @@ def execute(bundle: Bundle, inputs: dict[str, pa.Table], timeout: int = TIMEOUT_
                 env=minimal_env,
                 capture_output=True,
                 timeout=timeout,
+                preexec_fn=preexec,
             )
         except subprocess.TimeoutExpired as exc:
             raise sandbox.TransformFailed(f"{runtime} timed out after {timeout}s") from exc
@@ -118,6 +132,19 @@ def execute(bundle: Bundle, inputs: dict[str, pa.Table], timeout: int = TIMEOUT_
 
         schema = _output_schema(bundle.manifest.get("output_schema"))
         return _read_output(proc.stdout, protocol, schema)
+
+
+def _posix_limits(timeout: int):
+    import resource
+
+    def apply() -> None:
+        resource.setrlimit(resource.RLIMIT_CPU, (timeout, timeout + 1))
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (EXEC_MEMORY_LIMIT_BYTES, EXEC_MEMORY_LIMIT_BYTES))
+        except (OSError, ValueError):
+            pass
+
+    return apply
 
 
 def _runtime_command(runtime: str | None) -> list[str]:

@@ -13,6 +13,7 @@ from pyiceberg.catalog import Catalog
 
 from exectable import product, sail
 from exectable import tablecode as tc
+from exectable.bundle import validate_identifier
 
 
 def problems(spark, catalog: Catalog, target: str, trusted: set[str]) -> list[str]:
@@ -32,7 +33,9 @@ def problems(spark, catalog: Catalog, target: str, trusted: set[str]) -> list[st
         now = _total(spark, target, rule["column"], live.snapshot_id)
         before = _total(spark, target, rule["column"], live.parent_snapshot_id)
         if before:  # a first build has nothing to compare with
-            moved = round(abs(now - before) / abs(before) * 100, 1)
+            # If a broken publish produced 0 rows or all-NULL values (`now is None`), treat as 100% drop.
+            actual = 0.0 if now is None else now
+            moved = round(abs(actual - before) / abs(before) * 100, 1)
             if moved > rule["percent"]:
                 found.append(f"{rule['column']} moved {moved}%, and the limit is {rule['percent']}%")
     return found
@@ -54,6 +57,8 @@ def undo(spark, catalog: Catalog, target: str) -> int:
 def _total(spark, target: str, column: str, snapshot_id: int | None) -> float | None:
     if snapshot_id is None:
         return None
+    target = validate_identifier(target, allow_dotted=True)
+    column = validate_identifier(column)
     total = spark.sql(f"SELECT SUM(`{column}`) AS t FROM {target} "
                       f"VERSION AS OF {int(snapshot_id)}").collect()[0].t
     return None if total is None else float(total)

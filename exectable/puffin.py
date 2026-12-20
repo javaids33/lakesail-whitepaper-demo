@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import zstandard
 
 MAGIC = b"PFA1"
+MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024  # 64 MiB cap against decompression bombs
 
 
 @dataclass(frozen=True)
@@ -56,8 +57,12 @@ def read(data: bytes) -> list[Blob]:
     if size < 0 or start < 8 or data[start - 4 : start] != MAGIC:
         raise ValueError("corrupt Puffin footer")
     blobs = []
+    blob_area_end = start - 4
     for m in json.loads(data[start:-12])["blobs"]:
-        raw = data[m["offset"] : m["offset"] + m["length"]]
+        offset, length = int(m["offset"]), int(m["length"])
+        if offset < 4 or length < 0 or offset + length > blob_area_end:
+            raise ValueError(f"corrupt Puffin blob range: offset={offset}, length={length}")
+        raw = data[offset : offset + length]
         codec = m.get("compression-codec")
         blobs.append(
             Blob(
@@ -85,5 +90,10 @@ def _decompress(codec: str | None, data: bytes) -> bytes:
     if codec is None:
         return data
     if codec == "zstd":
-        return zstandard.ZstdDecompressor().decompress(data)
+        dctx = zstandard.ZstdDecompressor()
+        with dctx.stream_reader(data) as reader:
+            out = reader.read(MAX_DECOMPRESSED_BYTES + 1)
+        if len(out) > MAX_DECOMPRESSED_BYTES:
+            raise ValueError(f"Puffin blob exceeds {MAX_DECOMPRESSED_BYTES} byte limit")
+        return out
     raise ValueError(f"unsupported codec {codec!r}")

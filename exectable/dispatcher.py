@@ -33,6 +33,7 @@ from exectable.config import SAIL_REMOTE, load_catalog, s3fs_client
 
 JOBS = "jobs"
 COMMIT = re.compile(r"^(?P<table>[^/]+/[^/]+)/metadata/[^/]+\.metadata\.json$")
+MAX_WEBHOOK_BYTES = 10 * 1024 * 1024  # 10 MiB cap on incoming webhook bodies
 
 
 class Log:
@@ -150,8 +151,7 @@ class Dispatcher:
                     code = tc.find(table)
                 except Exception:  # no code, or a table this client cannot read
                     continue
-                if code.properties.get("kind") in ("sql", "wasm", "exec"):
-                    yield ".".join(identifier), table, code
+                yield ".".join(identifier), table, code
 
     def tick_schedules(self) -> int:
         """Evaluate cron schedules on every bundled table and run those that are due."""
@@ -168,10 +168,18 @@ class Dispatcher:
             seen.add(bundle.sha256)
             if table_name not in bundle.targets:
                 continue
-            if any(self.catalog.load_table(t).properties.get(tc.HOLD) == "true" for t in bundle.targets):
+            held = False
+            for t in bundle.targets:
+                try:
+                    if self.catalog.load_table(t).properties.get(tc.HOLD) == "true":
+                        held = True
+                        break
+                except NoSuchTableError:
+                    continue
+            if held:
                 continue
-            snap = table.current_snapshot()
-            if not cron.is_due(bundle.schedule, snap.timestamp_ms if snap else None):
+            code_snap = table.metadata.snapshot_by_id(code.snapshot_id)
+            if not cron.is_due(bundle.schedule, code_snap.timestamp_ms if code_snap else None):
                 continue
             source = {"trigger": "cron", "schedule": bundle.schedule, "table": table_name}
             self.log("event", **source)
@@ -182,13 +190,22 @@ class Dispatcher:
 
     def split(self, bundle: Bundle) -> bool:
         """Putting an old bundle back on one table of a schema must not rebuild the others."""
-        return any(tc.find(self.catalog.load_table(t)).properties["sha256"] != bundle.sha256
-                   for t in bundle.targets)
+        for t in bundle.targets:
+            try:
+                if tc.find(self.catalog.load_table(t)).properties["sha256"] != bundle.sha256:
+                    return True
+            except (NoSuchTableError, tc.NoCode):
+                return True
+        return False
 
     def visible(self, name: str, key: str) -> bool:
         """The file is written just before the catalog commits it, so wait for the commit."""
         for _ in range(50):
-            table = self.catalog.load_table(name)
+            try:
+                table = self.catalog.load_table(name)
+            except NoSuchTableError:
+                time.sleep(0.1)
+                continue
             files = [table.metadata_location, *(e.metadata_file for e in table.metadata.metadata_log)]
             if any(f.endswith("/" + key) for f in files):
                 return True
@@ -230,11 +247,12 @@ class Dispatcher:
                 done = sail.run(spark, self.catalog, bundle, signed)
                 snapshots = {done.target: str(done.snapshot_id)}
                 rows = {done.target: done.rows}
-                if bundle.after:
-                    issues = validate.problems(spark, self.catalog, done.target, self.trusted)
+            if bundle.after:
+                for target in bundle.targets:
+                    issues = validate.problems(spark, self.catalog, target, self.trusted)
                     if issues:
-                        restored = validate.undo(spark, self.catalog, done.target)
-                        self.log("rolled_back", table=done.target, snapshot=str(restored),
+                        restored = validate.undo(spark, self.catalog, target)
+                        self.log("rolled_back", table=target, snapshot=str(restored),
                                  problems=issues, **common)
                         return
         except GateFailed as exc:
@@ -243,6 +261,11 @@ class Dispatcher:
             self.log("failed", reason=f"{type(exc).__name__}: {exc}".splitlines()[0][:300], **common)
         else:
             self.log("published", snapshots=snapshots, rows=rows, **common)
+        finally:
+            try:
+                spark.stop()
+            except Exception:
+                pass
 
 
 def request_id(record: dict) -> str | None:
@@ -257,10 +280,31 @@ def external(bundle: Bundle, code: tc.AttachedCode) -> dict[str, int]:
 def serve(events: queue.Queue, port: int) -> None:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if self.path == "/tick":
+                events.put({"__tick__": True})
+                self.send_response(200)
+                self.end_headers()
+                return
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                self.send_response(400)
+                self.end_headers()
+                return
+            if length < 0 or length > MAX_WEBHOOK_BYTES:
+                self.send_response(413)
+                self.end_headers()
+                return
+            body = self.rfile.read(length)
+            try:
+                payload = json.loads(body or "{}")
+            except json.JSONDecodeError:
+                self.send_response(400)
+                self.end_headers()
+                return
             self.send_response(200)
             self.end_headers()
-            for record in json.loads(body or "{}").get("Records") or []:
+            for record in payload.get("Records") or []:
                 events.put(record)
 
         def do_HEAD(self):  # MinIO checks that the endpoint is up
@@ -280,18 +324,32 @@ def main() -> None:
     parser.add_argument("--trust-file", type=Path, required=True)
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8091)
+    parser.add_argument("--schedule-interval", type=float, default=30.0)
     args = parser.parse_args()
     events: queue.Queue = queue.Queue()
     threading.Thread(target=serve, args=(events, args.port), daemon=True).start()
     log = Log(args.log)
     dispatcher = Dispatcher(load_catalog(), args.trust_file, log)
     log("ready")
+    last_tick = time.monotonic()
     while True:
-        batch = [events.get()]
+        wait = max(0.5, args.schedule_interval - (time.monotonic() - last_tick))
+        try:
+            first = events.get(timeout=wait)
+        except queue.Empty:
+            dispatcher.guard(dispatcher.tick_schedules, trigger="cron")
+            last_tick = time.monotonic()
+            continue
+        batch = [first]
         time.sleep(0.3)
         while not events.empty():
             batch.append(events.get())
-        dispatcher.handle(batch)
+        records = [item for item in batch if not item.get("__tick__")]
+        if records:
+            dispatcher.handle(records)
+        if any(item.get("__tick__") for item in batch) or (time.monotonic() - last_tick) >= args.schedule_interval:
+            dispatcher.guard(dispatcher.tick_schedules, trigger="cron")
+            last_tick = time.monotonic()
 
 
 if __name__ == "__main__":

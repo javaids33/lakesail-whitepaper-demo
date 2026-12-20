@@ -15,7 +15,7 @@ from pyiceberg.catalog import Catalog
 from pyiceberg.exceptions import NoSuchTableError
 
 from exectable import tablecode as tc
-from exectable.bundle import Bundle
+from exectable.bundle import Bundle, validate_identifier
 from exectable.common import GateFailed, RunResult, blob_properties, pin_inputs, read_pins
 
 PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
@@ -30,7 +30,8 @@ def bind(query: str, tables: dict[str, str], pins: dict[str, int]) -> str:
 
     def pinned(match: re.Match) -> str:
         alias = match.group(1)
-        return f"{tables[alias]} VERSION AS OF {int(pins[alias])}"
+        tbl = validate_identifier(tables[alias], allow_dotted=True)
+        return f"{tbl} VERSION AS OF {int(pins[alias])}"
 
     query = PLACEHOLDER.sub(pinned, query)
     # As a subquery only a SELECT parses, so a bundle cannot smuggle in DDL or DML.
@@ -52,7 +53,8 @@ def build(spark, catalog: Catalog, bundle: Bundle, signed: dict[str, str], branc
     """Build, attach the code and check, all on a branch. Readers of `main` see nothing."""
     from pyspark.sql.functions import lit
 
-    target = bundle.manifest["target"]
+    target = validate_identifier(bundle.manifest["target"], allow_dotted=True)
+    branch = validate_identifier(branch)
     timings: dict[str, int] = {}
     clock = _Clock(timings)
 
@@ -83,12 +85,15 @@ def build(spark, catalog: Catalog, bundle: Bundle, signed: dict[str, str], branc
 
 def publish(spark, target: str, branch: str) -> None:
     """Point `main` at the branch. Refused if `main` has moved since the branch was made."""
+    target = validate_identifier(target, allow_dotted=True)
+    branch = validate_identifier(branch)
     spark.sql(f"CALL lake.system.fast_forward('{target}', 'main', '{branch}')").collect()
     spark.sql(f"ALTER TABLE {target} DROP BRANCH {branch}").collect()
 
 
 def rollback(spark, target: str, snapshot_id: int) -> None:
     """One metadata commit. The code needs no separate step: it belongs to the snapshot."""
+    target = validate_identifier(target, allow_dotted=True)
     spark.sql(
         f"CALL lake.system.rollback_to_snapshot('{target}', {int(snapshot_id)})"
     ).collect()
@@ -111,14 +116,17 @@ def same_rows(spark, query: str, target: str, snapshot_id: int) -> bool:
 
 
 def check_gates(spark, table: str, gates: list[dict]) -> list[str]:
+    table = validate_identifier(table, allow_dotted=True)
     failures = []
     for gate in gates:
         check, column = gate["check"], gate.get("column")
         if check == "min_rows":
             condition = f"COUNT(*) >= {int(gate['value'])}"
         elif check == "unique":
+            column = validate_identifier(column)
             condition = f"COUNT(DISTINCT `{column}`) = COUNT(`{column}`)"
         elif check == "not_null":
+            column = validate_identifier(column)
             condition = f"COUNT(`{column}`) = COUNT(*)"
         else:
             raise ValueError(f"unknown gate {check!r}")

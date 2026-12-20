@@ -10,6 +10,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import tarfile
 from dataclasses import dataclass
 from functools import cached_property
@@ -21,6 +22,23 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 MANIFEST = "manifest.json"
 KINDS = ("sql", "wasm", "exec")
+_IDENT_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ALIAS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+
+
+def validate_identifier(name: str, *, allow_dotted: bool = False) -> str:
+    """Reject SQL/branch/column names containing quotes, semicolons, spaces, or traversal."""
+    parts = name.split(".") if allow_dotted else [name]
+    if not parts or any(not _IDENT_PART.match(p) for p in parts):
+        raise ValueError(f"invalid identifier: {name!r}")
+    return name
+
+
+def validate_alias(alias: str) -> str:
+    """Reject input aliases that could escape the sandbox input directory."""
+    if not _ALIAS_RE.match(alias):
+        raise ValueError(f"invalid input alias: {alias!r}")
+    return alias
 
 
 class UntrustedBundle(Exception):
@@ -155,7 +173,16 @@ def verify(payload: bytes, properties: dict[str, str], trusted: set[str]) -> Bun
         )
     except (InvalidSignature, ValueError) as exc:  # ValueError: not hex, or the wrong length
         raise UntrustedBundle("bad signature") from exc
-    return Bundle.unpack(payload)
+    bundle = Bundle.unpack(payload)
+    # Cross-check unsigned Puffin properties against the verified signed manifest so a
+    # tampered footer cannot downgrade or misroute execution.
+    if "kind" in properties and properties["kind"] != bundle.kind:
+        raise UntrustedBundle(f"property kind {properties['kind']!r} does not match manifest {bundle.kind!r}")
+    if "version" in properties and properties["version"] != bundle.version:
+        raise UntrustedBundle(
+            f"property version {properties['version']!r} does not match manifest {bundle.version!r}"
+        )
+    return bundle
 
 
 def to_job(bundle: Bundle, signed: dict[str, str]) -> bytes:

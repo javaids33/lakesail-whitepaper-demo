@@ -9,27 +9,27 @@
     {
       "claim": "Rust WASM builds the baseline table and attaches its signed Puffin bundle",
       "ok": true,
-      "detail": "59 anomalies in 533 ms"
+      "detail": "59 anomalies in 530 ms"
     },
     {
       "claim": "SQL produces bit-for-bit identical rows to Rust WASM on branch lang_sql",
       "ok": true,
-      "detail": "diff=0, rows=59, 198 ms, version=1.0.0-sql"
+      "detail": "diff=0, rows=59, 253 ms, version=1.0.0-sql"
     },
     {
       "claim": "PYTHON produces bit-for-bit identical rows to Rust WASM on branch lang_python",
       "ok": true,
-      "detail": "diff=0, rows=59, 729 ms, version=1.0.0-py"
+      "detail": "diff=0, rows=59, 599 ms, version=1.0.0-py"
     },
     {
       "claim": "NODE produces bit-for-bit identical rows to Rust WASM on branch lang_node",
       "ok": true,
-      "detail": "diff=0, rows=59, 368 ms, version=1.0.0-node"
+      "detail": "diff=0, rows=59, 320 ms, version=1.0.0-node"
     },
     {
       "claim": "BASH produces bit-for-bit identical rows to Rust WASM on branch lang_bash",
       "ok": true,
-      "detail": "diff=0, rows=59, 191 ms, version=1.0.0-bash"
+      "detail": "diff=0, rows=59, 161 ms, version=1.0.0-bash"
     },
     {
       "claim": "Fast-forwarding a language branch swaps the table's active runtime atomically",
@@ -43,10 +43,10 @@
     }
   ],
   "timings_ms": {
-    "rust_wasm": 533,
-    "sql": 198,
-    "python": 729,
-    "node": 368,
-    "bash": 191
+    "rust_wasm": 530,
+    "sql": 253,
+    "python": 599,
+    "node": 320,
+    "bash": 161
   }
 }

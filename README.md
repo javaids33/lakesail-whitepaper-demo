@@ -13,7 +13,7 @@ working products plus a language-agnostic executor and live control plane. Every
 
 [![Executable Iceberg Tables 8-scene narrated walkthrough](docs/demo/walkthrough-preview.gif)](docs/demo/walkthrough.mp4)
 
-**[Watch the full 2m 21s narrated 1600×900 HD video with voiceover (`docs/demo/walkthrough.mp4`)](docs/demo/walkthrough.mp4)** — recorded live against Docker (MinIO S3, Iceberg REST, LakeSail `local-cluster`, Wasmtime Rust-WASM, Python, Node.js, and Bash/awk). Every scene shows exact **S3 GET/PUT files**, **live LakeSail SQL query results**, **Git-style Iceberg branches**, **embedded cron schedules**, and the **active Puffin executable**:
+**[Watch the full 2m 21s narrated 1280×720 HD video with voiceover (`docs/demo/walkthrough.mp4`, 7 MB)](docs/demo/walkthrough.mp4)** — recorded live against Docker (MinIO S3, Iceberg REST, LakeSail `local-cluster`, Wasmtime Rust-WASM, Python, Node.js, and Bash/awk). Every scene shows exact **S3 GET/PUT files**, **live LakeSail SQL query results**, **Git-style Iceberg branches**, **embedded cron schedules**, and the **active Puffin executable**:
 
 1. **Planned deploy (`v1.0.0-py`, Python):** Deploys `story.anomalies` (3 cols) on a WAP branch, attaches signed Python code + `cron(*/5 * * * ? *)` in S3 Puffin `.stats`, fast-forwards `main`.
 2. **Cron materialized-view refresh:** +400 readings land in MinIO -> scheduler reads the manifest cron schedule, **pulls `v1.0.0-py` directly from S3 Puffin `.stats`**, verifies Ed25519 signature, refreshes `main`.
@@ -24,10 +24,10 @@ working products plus a language-agnostic executor and live control plane. Every
 7. **Production incident rollback (~29 ms):** Downstream users hit an issue -> 1-commit `rollback_to_snapshot` reverts `main` from Rust-WASM `v2.0.0` back to Python `v1.0.0-py` (**rows AND original Python executable restored together**).
 8. **Post-rollback proof:** +400 more readings arrive -> the next cron tick **automatically pulls and runs the original Python `v1.0.0-py` executable from S3**, not the rolled-back Rust release.
 
-| | Product 1: table code on LakeSail | Product 2: table-side runtime & polyglot sandbox |
+| | Product 1: table code on LakeSail | Product 2: table-side runtime & polyglot runner |
 | --- | --- | --- |
 | For | Teams that already run Spark or Sail jobs | Whoever operates the storage or needs non-SQL code |
-| Code | SQL, run by Sail | Rust (WASI WASM), Python, Node.js, Bash/awk in a sandbox |
+| Code | SQL, run by Sail | Rust (WASI WASM sandbox) plus container-isolated Python, Node.js, Bash/awk |
 | Trigger | You, cron schedule in the manifest, or S3 events | An input table changed, or manifest cron schedule is due |
 | Publishing | Write to a branch, check, fast-forward `main` | Branch WAP via Sail, or rows + code in one catalog commit |
 | Source | [`exectable/sail.py`](exectable/sail.py) | [`exectable/runtime.py`](exectable/runtime.py), [`exectable/runner.py`](exectable/runner.py) |
@@ -110,7 +110,7 @@ docker compose -f deploy/compose.yaml --profile studio up -d --build studio
 
 **Checks after publishing** ([`validate.py`](exectable/validate.py))
 - Rows added by hand, and a jump in a total that passed every gate, are caught on the live table. One call restores the
-  last good version and pauses refreshes. `wake.py` does not call this yet.
+  last good version and pauses refreshes. Both `wake.py` and `dispatcher.py` now invoke this automatically when a bundle defines `after` rules.
 
 **Access rules on storage** ([`access_demo.py`](exectable/access_demo.py))
 - With IAM-style policies on the local store, a viewer of one section can read and check its tables but not write.

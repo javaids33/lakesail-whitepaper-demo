@@ -4,7 +4,7 @@
     {
       "claim": "A normal refresh passes the checks",
       "ok": true,
-      "detail": "97 ms"
+      "detail": "149 ms"
     },
     {
       "claim": "A row added by hand after publishing is caught",
@@ -24,7 +24,7 @@
     {
       "claim": "One call brings back the good version, rows and code",
       "ok": true,
-      "detail": "66 ms"
+      "detail": "105 ms"
     },
     {
       "claim": "The next scheduled run leaves it alone until someone releases it",

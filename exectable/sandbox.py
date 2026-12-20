@@ -9,6 +9,8 @@ import pyarrow as pa
 import pyarrow.ipc as ipc
 import wasmtime
 
+from exectable.bundle import validate_alias
+
 FUEL = 5_000_000_000  # instructions; stops runaway code on any host, at the same point
 MEMORY_LIMIT = 512 * 1024 * 1024
 
@@ -35,6 +37,7 @@ def execute(wasm: bytes, inputs: dict[str, pa.Table], fuel: int = FUEL) -> pa.Ta
         in_dir, out, err = Path(tmp, "in"), Path(tmp, "stdout"), Path(tmp, "stderr")
         in_dir.mkdir()
         for alias, table in inputs.items():
+            validate_alias(alias)
             path = str(in_dir / f"{alias}.arrow")
             with pa.OSFile(path, "wb") as file, ipc.new_stream(file, table.schema) as writer:
                 writer.write_table(table)

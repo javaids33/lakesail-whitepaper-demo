@@ -20,7 +20,7 @@ from pyiceberg.table import ALWAYS_TRUE
 
 from exectable import cron, runner, sandbox
 from exectable import tablecode as tc
-from exectable.bundle import Bundle, UntrustedBundle
+from exectable.bundle import Bundle, UntrustedBundle, validate_identifier
 from exectable.common import GateFailed, RunResult, blob_properties, pin_inputs, read_pins
 
 log = logging.getLogger("exectable.runtime")
@@ -36,49 +36,88 @@ def compute(catalog: Catalog, bundle: Bundle, pins: dict[str, int]) -> pa.Table:
     return runner.execute(bundle, inputs)
 
 
+def _iceberg_type_to_spark(field_type):
+    import re
+    from pyspark.sql.types import (
+        BinaryType, BooleanType, DateType, DecimalType, DoubleType,
+        FloatType, IntegerType, LongType, StringType, TimestampType,
+    )
+
+    t = str(field_type).lower()
+    simple = {
+        "string": StringType(),
+        "double": DoubleType(),
+        "float": FloatType(),
+        "int": IntegerType(),
+        "long": LongType(),
+        "boolean": BooleanType(),
+        "date": DateType(),
+        "timestamp": TimestampType(),
+        "timestamptz": TimestampType(),
+        "binary": BinaryType(),
+    }
+    if t in simple:
+        return simple[t]
+    if m := re.match(r"^decimal\((\d+),\s*(\d+)\)$", t):
+        return DecimalType(int(m.group(1)), int(m.group(2)))
+    raise TypeError(f"unsupported Iceberg column type for branch write: {field_type!r}")
+
+
+def _align_arrow_to_table(table, result: pa.Table) -> pa.Table:
+    """Evolve table schema with nullable new columns and pad missing columns for post-rollback runs."""
+    existing = {f.name for f in table.schema().fields}
+    new_cols = [f.name for f in result.schema if f.name not in existing]
+    if new_cols:
+        nullable_schema = pa.schema([f.with_nullable(True) for f in result.schema])
+        with table.update_schema() as update:
+            update.union_by_name(nullable_schema)
+        table.refresh()
+
+    iceberg_arrow_schema = table.schema().as_arrow()
+    arrays = []
+    for field in iceberg_arrow_schema:
+        if field.name in result.column_names:
+            arrays.append(result[field.name].cast(field.type))
+        else:
+            arrays.append(pa.nulls(result.num_rows, type=field.type))
+    return pa.Table.from_arrays(arrays, schema=iceberg_arrow_schema)
+
+
 def build_on_branch(
     spark, catalog: Catalog, bundle: Bundle, signed: dict[str, str], branch: str,
     pins: dict[str, int] | None = None,
 ) -> RunResult:
     """Run any non-SQL language (WASM, Python, Node, Bash) and publish onto an Iceberg branch.
 
-    Uses LakeSail to manage the branch, run SQL quality gates, and fast-forward `main` — so
-    every language shares the exact same Git-style Write-Audit-Publish lifecycle.
+    Uses LakeSail to manage the branch, run SQL quality gates, and fast-forward `main`.
+    Note: Iceberg's `current-schema-id` is table-level, so additive schema evolution updates
+    the table schema with nullable columns before branch write.
     """
     from pyspark.sql.functions import lit
+    from pyspark.sql.types import StructField, StructType
     from exectable import sail
 
     pins = pins if pins is not None else pin_inputs(catalog, bundle)
-    target = bundle.manifest["target"]
+    target = validate_identifier(bundle.manifest["target"], allow_dotted=True)
+    branch = validate_identifier(branch)
     started = time.perf_counter()
     result = compute(catalog, bundle, pins)
     computed = time.perf_counter()
 
-    # Create or evolve the table schema so forward upgrades (new columns) AND post-rollback
-    # runs of older executables (fewer columns) both work seamlessly on Iceberg branches.
     try:
         tbl = catalog.load_table(target)
     except NoSuchTableError:
-        tbl = catalog.create_table(target, schema=result.schema)
+        tbl = catalog.create_table(target, schema=pa.schema([f.with_nullable(True) for f in result.schema]))
     else:
-        existing_cols = {f.name for f in tbl.schema().fields}
-        new_cols = [f.name for f in result.schema if f.name not in existing_cols]
-        if new_cols:
-            nullable_schema = pa.schema([f.with_nullable(True) for f in result.schema])
-            with tbl.update_schema() as update:
-                update.union_by_name(nullable_schema)
-            tbl.refresh()
+        _align_arrow_to_table(tbl, result)
     spark.sql(f"ALTER TABLE {target} CREATE BRANCH {branch}").collect()
 
     tbl_cols = [f.name for f in tbl.schema().fields]
     rows = result.to_pylist()
     if rows:
         padded = [{col: r.get(col, None) for col in tbl_cols} for r in rows]
-        from pyspark.sql.types import DoubleType, LongType, StringType, StructField, StructType
-
-        spark_types = {"string": StringType(), "double": DoubleType(), "long": LongType()}
         spark_schema = StructType([
-            StructField(f.name, spark_types.get(str(f.field_type), StringType()), True)
+            StructField(f.name, _iceberg_type_to_spark(f.field_type), True)
             for f in tbl.schema().fields
         ])
         df = spark.createDataFrame(padded, schema=spark_schema)
@@ -119,7 +158,9 @@ def run(catalog: Catalog, bundle: Bundle, signed: dict[str, str]) -> RunResult:
     try:
         table = catalog.load_table(target)
     except NoSuchTableError:
-        table = catalog.create_table(target, schema=result.schema)
+        table = catalog.create_table(target, schema=pa.schema([f.with_nullable(True) for f in result.schema]))
+    else:
+        result = _align_arrow_to_table(table, result)
     with table.transaction() as tx:
         tx.overwrite(
             result,
@@ -167,9 +208,19 @@ def check_gates(result: pa.Table, gates: list[dict]) -> list[str]:
     return failures
 
 
-def tick(catalog: Catalog, trusted: set[str], section: str | None = None) -> list[RunResult]:
+def tick(
+    catalog: Catalog, trusted: set[str], section: str | None = None, *, force: bool = False,
+) -> list[RunResult]:
     """Visit every table once, or those in one namespace, and refresh the stale ones."""
-    results = []
+    results, _ = tick_checked(catalog, trusted, section, force=force)
+    return results
+
+
+def tick_checked(
+    catalog: Catalog, trusted: set[str], section: str | None = None, *, force: bool = False,
+) -> tuple[list[RunResult], bool]:
+    """Like tick(), also returning whether all candidate tables succeeded."""
+    results, ok = [], True
     for namespace in [(section,)] if section else catalog.list_namespaces():
         for identifier in catalog.list_tables(namespace):
             name = ".".join(identifier)
@@ -179,32 +230,39 @@ def tick(catalog: Catalog, trusted: set[str], section: str | None = None) -> lis
             except tc.NoCode:
                 continue
             except Exception as exc:  # one unreadable table must not stop the others
+                ok = False
                 log.error("%s: cannot read table: %s", name, str(exc).splitlines()[0])
                 continue
-            if code.properties.get("kind") not in ("wasm", "exec"):
-                continue  # SQL bundles belong to a query engine such as Sail
             if table.properties.get(tc.HOLD) == "true":
                 continue  # rolled back on purpose: refreshing now would undo that
             try:
+                # Verify signature BEFORE trusting `kind` or dispatching.
                 bundle = code.verified(trusted)
+                if bundle.kind not in ("wasm", "exec"):
+                    continue  # SQL bundles belong to a query engine such as Sail
                 if bundle.manifest["target"] != name:
                     raise UntrustedBundle(f"this code builds {bundle.manifest['target']}")
                 inputs_moved = pin_inputs(catalog, bundle) != read_pins(code.properties)
-                snap = table.current_snapshot()
-                due = bool(bundle.schedule and cron.is_due(bundle.schedule, snap.timestamp_ms if snap else None))
-                if not inputs_moved and not due:
+                code_snap = table.metadata.snapshot_by_id(code.snapshot_id)
+                due = bool(
+                    bundle.schedule
+                    and cron.is_due(bundle.schedule, code_snap.timestamp_ms if code_snap else None)
+                )
+                if not force and not inputs_moved and not due:
                     continue
                 result = run(catalog, bundle, code.properties)
             except UntrustedBundle as exc:
                 log.warning("%s: refused to run: %s", name, exc)
             except (GateFailed, sandbox.TransformFailed, CommitFailedException) as exc:
+                ok = False
                 log.warning("%s: kept the previous version: %s", name, exc)
             except Exception as exc:  # bad metadata on one table must not stop the others
+                ok = False
                 log.error("%s: failed: %s: %s", name, type(exc).__name__, exc)
             else:
                 log.info("%s: refreshed, %d rows, %s", name, result.rows, result.timings_ms)
                 results.append(result)
-    return results
+    return results, ok
 
 
 def _large_strings(table: pa.Table) -> pa.Table:
@@ -219,7 +277,10 @@ def _large_strings(table: pa.Table) -> pa.Table:
 
 
 def _rows(table: pa.Table) -> list[tuple]:
-    return sorted(tuple(row.values()) for row in table.to_pylist())
+    return sorted(
+        (tuple(row.values()) for row in table.to_pylist()),
+        key=lambda row: tuple((v is None, "" if v is None else v) for v in row),
+    )
 
 
 def main() -> None:

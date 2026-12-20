@@ -21,6 +21,7 @@ import time
 import uuid
 
 from pyiceberg.catalog import Catalog
+from pyiceberg.exceptions import NoSuchTableError
 
 from exectable import config, cron, product, runtime, sail, validate
 from exectable import tablecode as tc
@@ -67,10 +68,21 @@ def _reason_to_run(catalog: Catalog, table, bundle: Bundle, code: tc.AttachedCod
     if stored != pins:
         return "inputs_changed"
     if bundle.schedule:
-        snap = table.current_snapshot()
-        if cron.is_due(bundle.schedule, snap.timestamp_ms if snap else None):
+        # Use the code snapshot's timestamp (not current_snapshot) so compaction does not reset freshness.
+        code_snap = table.metadata.snapshot_by_id(code.snapshot_id)
+        if cron.is_due(bundle.schedule, code_snap.timestamp_ms if code_snap else None):
             return f"schedule_due({bundle.schedule})"
     return None
+
+
+def _any_target_held(catalog: Catalog, targets: list[str]) -> bool:
+    for target in targets:
+        try:
+            if catalog.load_table(target).properties.get(tc.HOLD) == "true":
+                return True
+        except NoSuchTableError:
+            continue
+    return False
 
 
 def stale_sql(
@@ -84,9 +96,19 @@ def stale_sql(
         try:
             table = catalog.load_table(identifier)
             code = tc.find(table)
-            if code.properties["kind"] != "sql" or table.properties.get(tc.HOLD) == "true":
+            if table.properties.get(tc.HOLD) == "true":
                 continue
+            # Verify signature BEFORE trusting `kind` or dispatching.
             bundle = code.verified(trusted)
+            if bundle.kind != "sql":
+                continue
+            if name not in bundle.targets:
+                say("refused", table=name, reason=f"this code builds {', '.join(bundle.targets)}")
+                continue
+            if _any_target_held(catalog, bundle.targets):
+                say("skipped", table=name, reason="on hold")
+                continue
+            reason = _reason_to_run(catalog, table, bundle, code, force=force)
         except tc.NoCode:
             continue
         except UntrustedBundle as exc:
@@ -96,13 +118,6 @@ def stale_sql(
             ok = False
             say("failed", table=name, reason=f"{type(exc).__name__}: {exc}".splitlines()[0][:300])
             continue
-        if name not in bundle.targets:
-            say("refused", table=name, reason=f"this code builds {', '.join(bundle.targets)}")
-            continue
-        if any(catalog.load_table(t).properties.get(tc.HOLD) == "true" for t in bundle.targets):
-            say("skipped", table=name, reason="on hold")
-            continue
-        reason = _reason_to_run(catalog, table, bundle, code, force=force)
         if reason and bundle.sha256 not in found:
             found[bundle.sha256] = (bundle, code.properties, reason)
     return list(found.values()), ok
@@ -123,6 +138,13 @@ def wake(catalog: Catalog, trusted: set[str], section: str, *, force: bool = Fal
                         for target in bundle.targets:
                             say("refreshed", table=target, engine="sail", version=done.version,
                                 rows=done.rows[target], run=run_id, reason=reason)
+                        if bundle.after:
+                            for target in bundle.targets:
+                                issues = validate.problems(spark, catalog, target, trusted)
+                                if issues:
+                                    restored = validate.undo(spark, catalog, target)
+                                    ok = False
+                                    say("rolled_back", table=target, snapshot=str(restored), problems=issues)
                     else:
                         done = sail.run(spark, catalog, bundle, signed)
                         say("refreshed", table=done.target, engine="sail", version=done.version,
@@ -138,10 +160,14 @@ def wake(catalog: Catalog, trusted: set[str], section: str, *, force: bool = Fal
                     ok = False
                     say("failed", table=bundle.targets[0], reason=str(exc).splitlines()[0][:300])
         say("sail stopped")
-    for done in runtime.tick(catalog, trusted, section):
-        engine = tc.find(catalog.load_table(done.target)).properties.get("kind", "wasm")
-        say("refreshed", table=done.target, engine=engine, version=done.version, rows=done.rows,
-            ms=done.timings_ms)
+    rt_results, rt_ok = runtime.tick_checked(catalog, trusted, section, force=force)
+    if not rt_ok:
+        ok = False
+    for done in rt_results:
+        code = tc.find(catalog.load_table(done.target))
+        bundle = code.verified(trusted)
+        say("refreshed", table=done.target, engine=bundle.runtime or bundle.kind,
+            version=done.version, rows=done.rows, ms=done.timings_ms)
     return ok
 
 

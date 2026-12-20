@@ -59,18 +59,27 @@ class Schedule:
     days: frozenset[int] = frozenset()
     months: frozenset[int] = frozenset()
     dows: frozenset[int] = frozenset()  # 0=Sun .. 6=Sat
+    dom_restricted: bool = False
+    dow_restricted: bool = False
     eventbridge: str = ""
+
+    def matches_day(self, when: dt.datetime) -> bool:
+        unix_dow = (when.weekday() + 1) % 7
+        dom_ok = when.day in self.days
+        dow_ok = unix_dow in self.dows
+        # Standard UNIX cron: if BOTH day-of-month and day-of-week are restricted, match EITHER.
+        if self.dom_restricted and self.dow_restricted:
+            return dom_ok or dow_ok
+        return dom_ok and dow_ok
 
     def matches(self, when: dt.datetime) -> bool:
         if self.kind != "cron":
             raise ValueError("matches() only applies to cron schedules")
-        unix_dow = (when.weekday() + 1) % 7
         return (
             when.minute in self.minutes
             and when.hour in self.hours
-            and when.day in self.days
             and when.month in self.months
-            and unix_dow in self.dows
+            and self.matches_day(when)
         )
 
 
@@ -94,28 +103,64 @@ def _parse_field(field: str, lo: int, hi: int, *, is_dow: bool = False, aws_dow:
             base, step = part, 1
 
         if base in ("*", "?"):
-            start, end = lo, hi
-        elif "-" in base:
-            a, b = base.split("-", 1)
-            start, end = int(a), int(b)
+            values.update(range(lo, hi + 1, step))
+            continue
+
+        if "-" in base:
+            a_s, b_s = base.split("-", 1)
+            start, end = int(a_s), int(b_s)
         else:
             start = int(base)
-            end = hi if "/" in part else start
+            end = (hi + 1 if aws_dow else hi) if "/" in part else start
 
         if is_dow and aws_dow:
-            start, end = start - 1, end - 1
-        if is_dow and start == 7:
-            start = 0
-        if is_dow and end == 7:
-            end = 6 if start < 7 else 0
-
-        if start < lo or end > hi or start > end:
-            raise ValueError(f"value out of range [{lo}, {hi}]: {part!r}")
-        values.update(range(start, end + 1, step))
+            if start < 1 or end > 7 or start > end:
+                raise ValueError(f"EventBridge DOW value out of range [1, 7]: {part!r}")
+            values.update((v - 1) for v in range(start, end + 1, step))
+        elif is_dow:
+            if start < 0 or end > 7 or start > end:
+                raise ValueError(f"UNIX DOW value out of range [0, 7]: {part!r}")
+            values.update((v % 7) for v in range(start, end + 1, step))
+        else:
+            if start < lo or end > hi or start > end:
+                raise ValueError(f"value out of range [{lo}, {hi}]: {part!r}")
+            values.update(range(start, end + 1, step))
 
     if not values:
         raise ValueError(f"empty cron field: {field!r}")
     return frozenset(values)
+
+
+def _unix_dow_to_eventbridge(dow_field: str) -> str:
+    """Convert UNIX DOW (0=Sun..6=Sat, 7=Sun) to AWS EventBridge DOW (1=Sun..7=Sat)."""
+    f = dow_field.strip().upper()
+    if f in ("*", "?"):
+        return "?"
+    parts = []
+    for part in f.split(","):
+        if "/" in part:
+            base, step = part.split("/", 1)
+        else:
+            base, step = part, None
+        if base in ("*", "?"):
+            conv = "*"
+        elif "-" in base:
+            a, b = base.split("-", 1)
+            conv = f"{_shift_unix_dow_token(a)}-{_shift_unix_dow_token(b)}"
+        else:
+            conv = _shift_unix_dow_token(base)
+        parts.append(f"{conv}/{step}" if step else conv)
+    return ",".join(parts)
+
+
+def _shift_unix_dow_token(token: str) -> str:
+    t = token.strip().upper()
+    if t in DOW_NAMES:
+        return t
+    n = int(t)
+    if n < 0 or n > 7:
+        raise ValueError(f"UNIX DOW out of range [0, 7]: {token!r}")
+    return str((n % 7) + 1)
 
 
 def parse(expr: str) -> Schedule:
@@ -142,9 +187,14 @@ def parse(expr: str) -> Schedule:
         if n <= 0:
             raise ValueError(f"interval must be positive: {expr!r}")
         secs = n * UNIT_SECONDS[unit]
-        eb_names = {"s": "second", "m": "minute", "h": "hour", "d": "day"}
-        eb_unit = eb_names[unit] + ("" if n == 1 else "s")
-        return Schedule(cleaned, "rate", interval_seconds=secs, eventbridge=f"rate({n} {eb_unit})")
+        if unit == "s":
+            # AWS EventBridge rate() minimum unit is 1 minute.
+            eb = f"rate({secs // 60} {'minute' if secs == 60 else 'minutes'})" if secs >= 60 and secs % 60 == 0 else ""
+        else:
+            eb_names = {"m": "minute", "h": "hour", "d": "day"}
+            eb_unit = eb_names[unit] + ("" if n == 1 else "s")
+            eb = f"rate({n} {eb_unit})"
+        return Schedule(cleaned, "rate", interval_seconds=secs, eventbridge=eb)
 
     aws_dow = False
     if m := EB_CRON_RE.match(cleaned):
@@ -159,13 +209,17 @@ def parse(expr: str) -> Schedule:
         if len(fields) != 5:
             raise ValueError(f"cron expression requires 5 fields, got {len(fields)}: {expr!r}")
         minute_f, hour_f, dom_f, month_f, dow_f = fields
-        # Convert standard 5-field UNIX cron to AWS EventBridge 6-field syntax
-        eb_dom, eb_dow = dom_f, dow_f
-        if eb_dow == "*":
-            eb_dow = "?"
-        elif eb_dom == "*":
-            eb_dom = "?"
-        eb = f"cron({minute_f} {hour_f} {eb_dom} {month_f} {eb_dow} *)"
+        dom_star = dom_f.strip() in ("*", "?")
+        dow_star = dow_f.strip() in ("*", "?")
+        if dom_star and dow_star:
+            eb = f"cron({minute_f} {hour_f} * {month_f} ? *)"
+        elif dom_star:
+            eb = f"cron({minute_f} {hour_f} ? {month_f} {_unix_dow_to_eventbridge(dow_f)} *)"
+        elif dow_star:
+            eb = f"cron({minute_f} {hour_f} {dom_f} {month_f} ? *)"
+        else:
+            # EventBridge forbids specifying both DOM and DOW in a single cron() rule.
+            eb = ""
 
     return Schedule(
         raw=cleaned,
@@ -175,6 +229,8 @@ def parse(expr: str) -> Schedule:
         days=_parse_field(dom_f, 1, 31),
         months=_parse_field(month_f, 1, 12),
         dows=_parse_field(dow_f, 0, 6, is_dow=True, aws_dow=aws_dow),
+        dom_restricted=dom_f.strip() not in ("*", "?"),
+        dow_restricted=dow_f.strip() not in ("*", "?"),
         eventbridge=eb,
     )
 
@@ -192,23 +248,19 @@ def previous_fire(expr: str, now: dt.datetime | None = None) -> dt.datetime:
     sched = parse(expr)
     cur = _utc(now)
     if sched.kind == "rate":
-        step = sched.interval_seconds
-        ts = int(cur.timestamp())
-        return dt.datetime.fromtimestamp((ts // step) * step, tz=dt.timezone.utc)
+        return cur - dt.timedelta(seconds=sched.interval_seconds)
 
     probe = cur.replace(second=0, microsecond=0)
-    # Search back up to 366 days (worst-case yearly schedule)
     limit = probe - dt.timedelta(days=366)
     while probe >= limit:
         if probe.month not in sched.months:
-            probe = (probe.replace(day=1, hour=0, minute=0) - dt.timedelta(minutes=1))
+            probe = probe.replace(day=1, hour=0, minute=0) - dt.timedelta(minutes=1)
             continue
-        unix_dow = (probe.weekday() + 1) % 7
-        if probe.day not in sched.days or unix_dow not in sched.dows:
-            probe = (probe.replace(hour=0, minute=0) - dt.timedelta(minutes=1))
+        if not sched.matches_day(probe):
+            probe = probe.replace(hour=0, minute=0) - dt.timedelta(minutes=1)
             continue
         if probe.hour not in sched.hours:
-            probe = (probe.replace(minute=0) - dt.timedelta(minutes=1))
+            probe = probe.replace(minute=0) - dt.timedelta(minutes=1)
             continue
         if probe.minute in sched.minutes:
             return probe
@@ -216,14 +268,17 @@ def previous_fire(expr: str, now: dt.datetime | None = None) -> dt.datetime:
     raise ValueError(f"no scheduled fire time within 1 year before {cur.isoformat()} for {expr!r}")
 
 
-def next_fire(expr: str, now: dt.datetime | None = None) -> dt.datetime:
+def next_fire(expr: str, now: dt.datetime | None = None, *, last_run_ms: int | None = None) -> dt.datetime:
     """Next scheduled fire time strictly after `now`."""
     sched = parse(expr)
     cur = _utc(now)
     if sched.kind == "rate":
-        step = sched.interval_seconds
-        ts = int(cur.timestamp())
-        return dt.datetime.fromtimestamp(((ts // step) + 1) * step, tz=dt.timezone.utc)
+        if last_run_ms is not None:
+            base = dt.datetime.fromtimestamp(last_run_ms / 1000.0, tz=dt.timezone.utc)
+            nxt = base + dt.timedelta(seconds=sched.interval_seconds)
+            if nxt > cur:
+                return nxt
+        return cur + dt.timedelta(seconds=sched.interval_seconds)
 
     probe = cur.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
     limit = probe + dt.timedelta(days=366)
@@ -233,12 +288,11 @@ def next_fire(expr: str, now: dt.datetime | None = None) -> dt.datetime:
             month = 1 if probe.month == 12 else probe.month + 1
             probe = probe.replace(year=year, month=month, day=1, hour=0, minute=0)
             continue
-        unix_dow = (probe.weekday() + 1) % 7
-        if probe.day not in sched.days or unix_dow not in sched.dows:
-            probe = (probe.replace(hour=0, minute=0) + dt.timedelta(days=1))
+        if not sched.matches_day(probe):
+            probe = probe.replace(hour=0, minute=0) + dt.timedelta(days=1)
             continue
         if probe.hour not in sched.hours:
-            probe = (probe.replace(minute=0) + dt.timedelta(hours=1))
+            probe = probe.replace(minute=0) + dt.timedelta(hours=1)
             continue
         if probe.minute in sched.minutes:
             return probe
@@ -247,11 +301,15 @@ def next_fire(expr: str, now: dt.datetime | None = None) -> dt.datetime:
 
 
 def is_due(expr: str, last_run_ms: int | None, now: dt.datetime | None = None) -> bool:
-    """True when the table has never run or has missed the most recent scheduled fire."""
+    """True when the table has never run or has missed its next scheduled refresh."""
     if last_run_ms is None:
         return True
+    sched = parse(expr)
+    cur = _utc(now)
     last_run = dt.datetime.fromtimestamp(last_run_ms / 1000.0, tz=dt.timezone.utc)
-    return last_run < previous_fire(expr, now)
+    if sched.kind == "rate":
+        return (cur - last_run).total_seconds() >= sched.interval_seconds
+    return last_run < previous_fire(expr, cur)
 
 
 def status(expr: str | None, last_run_ms: int | None, now: dt.datetime | None = None) -> dict:
@@ -261,17 +319,17 @@ def status(expr: str | None, last_run_ms: int | None, now: dt.datetime | None = 
         return {"configured": False, "due": False}
     sched = parse(expr)
     prev = previous_fire(expr, cur)
-    nxt = next_fire(expr, cur)
+    nxt = next_fire(expr, cur, last_run_ms=last_run_ms)
     last_dt = (
         dt.datetime.fromtimestamp(last_run_ms / 1000.0, tz=dt.timezone.utc)
         if last_run_ms is not None
         else None
     )
-    due = last_dt is None or last_dt < prev
+    due = is_due(expr, last_run_ms, cur)
     return {
         "configured": True,
         "expr": expr,
-        "eventbridge": sched.eventbridge,
+        "eventbridge": sched.eventbridge or "custom (non-EventBridge)",
         "due": due,
         "last_run": last_dt.isoformat() if last_dt else None,
         "prev_fire": prev.isoformat(),

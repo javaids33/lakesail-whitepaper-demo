@@ -4,8 +4,11 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pyiceberg.table.puffin import PuffinFile
 
-from exectable import cron, product, puffin, runner, sail, sandbox
-from exectable.bundle import Bundle, UntrustedBundle, from_job, public_id, sign, to_job, verify
+from exectable import cron, product, puffin, runner, runtime, sail, sandbox
+from exectable.bundle import (
+    Bundle, UntrustedBundle, from_job, public_id, sign, to_job,
+    validate_alias, validate_identifier, verify,
+)
 from exectable.demo import TRANSFORMS
 
 KEY = Ed25519PrivateKey.generate()
@@ -182,3 +185,58 @@ def test_polyglot_runner_strips_host_secrets(monkeypatch):
     })
     out = runner.execute(bundle, {}).to_pylist()
     assert out == [{"leaked": ""}]
+
+
+def test_security_hardening_regressions(revenue):
+    # 1. Unsigned Puffin properties cannot spoof kind or version
+    signed = sign(revenue, KEY)
+    with pytest.raises(UntrustedBundle, match="kind"):
+        verify(revenue.packed, {**signed, "kind": "wasm"}, TRUSTED)
+    with pytest.raises(UntrustedBundle, match="version"):
+        verify(revenue.packed, {**signed, "version": "9.9.9"}, TRUSTED)
+
+    # 2. Identifier & alias validation blocks SQL injection and path traversal
+    for bad_ident in ("shop.orders; DROP TABLE x", "a`b", "x y", "../evil", ""):
+        with pytest.raises(ValueError):
+            validate_identifier(bad_ident, allow_dotted=True)
+    for bad_alias in ("../code/pwn", "a/b", "a b", ""):
+        with pytest.raises(ValueError):
+            validate_alias(bad_alias)
+
+    # 3. Prefix-confusion path traversal (../code_evil/pwn.py) is rejected by is_relative_to
+    evil = Bundle({
+        "manifest.json": b'{"name":"x","version":"1","kind":"exec","runtime":"python","entrypoint":"t.py","target":"t.x"}',
+        "t.py": b"print('{}')",
+        "../code_evil/pwn.py": b"evil",
+    })
+    with pytest.raises(sandbox.TransformFailed, match="escapes"):
+        runner.execute(evil, {})
+
+    # 4. Puffin reader rejects corrupt blob ranges overlapping header/footer magic
+    valid, _ = puffin.write([puffin.Blob("a-v1", 1, 1, b"hello")], "test")
+    corrupt_offset = valid.replace(b'"offset":4', b'"offset":0')
+    with pytest.raises(ValueError, match="corrupt Puffin blob range"):
+        puffin.read(corrupt_offset)
+
+    # 5. runtime._rows handles NULLs without crashing on comparison
+    tbl = pa.table({"a": ["x", "y"], "b": [None, 1.5]})
+    assert len(runtime._rows(tbl)) == 2
+
+
+def test_cron_edge_cases_and_eventbridge_shift():
+    import datetime as dt
+
+    # UNIX Sunday = 7 -> {0} only, NOT all 7 days; 5-7 -> Fri, Sat, Sun ({5, 6, 0})
+    assert cron.parse("0 0 * * 7").dows == frozenset({0})
+    assert cron.parse("0 0 * * 5-7").dows == frozenset({5, 6, 0})
+    assert cron.parse("@weekly").eventbridge == "cron(0 0 ? * 1 *)"
+    assert cron.parse("0 9 * * 1-5").eventbridge == "cron(0 9 ? * 2-6 *)"
+    assert cron.parse("cron(0 0 ? * */2 *)").dows == frozenset({0, 2, 4, 6})
+    assert cron.parse("@every 30s").eventbridge == ""  # sub-minute unsupported by EventBridge
+
+    # rate() compares elapsed since last_run, not epoch-bucket boundaries
+    last = int(dt.datetime(2026, 12, 20, 14, 14, 59, tzinfo=dt.timezone.utc).timestamp() * 1000)
+    two_secs_later = dt.datetime(2026, 12, 20, 14, 15, 1, tzinfo=dt.timezone.utc)
+    sixteen_mins_later = dt.datetime(2026, 12, 20, 14, 31, 0, tzinfo=dt.timezone.utc)
+    assert cron.is_due("rate(15 minutes)", last, two_secs_later) is False
+    assert cron.is_due("rate(15 minutes)", last, sixteen_mins_later) is True

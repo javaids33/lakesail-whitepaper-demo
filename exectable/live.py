@@ -165,12 +165,16 @@ def handler(demo) -> type[BaseHTTPRequestHandler]:
 
         def do_POST(self):
             # A JSON content type makes a browser ask first, so other sites cannot post here.
-            if self.headers.get("Content-Type") != "application/json":
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype != "application/json":
                 return self.json(415, {"error": "send JSON"})
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            action = body.pop("action", None)
+            if action not in demo.actions:
+                return self.json(400, {"error": f"unknown action {action!r}"})
             log: list[str] = []
             try:
-                said = demo.actions[body.pop("action")](log, **body)
+                said = demo.actions[action](log, **body)
                 self.json(200, {"said": said, "sql": log, "state": demo.state()})
             except Exception as exc:
                 self.json(500, {"said": f"Failed: {str(exc).splitlines()[0][:300]}", "sql": log})

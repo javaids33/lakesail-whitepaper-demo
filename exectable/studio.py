@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from exectable import ab, cron, runner, runtime, sail, seed
 from exectable import tablecode as tc
-from exectable.bundle import Bundle, public_id, sign
+from exectable.bundle import Bundle, UntrustedBundle, public_id, sign
 from exectable.common import GateFailed, pin_inputs
 from exectable.config import SAIL_REMOTE, load_catalog, s3fs_client
 from exectable.demo import TRANSFORMS
@@ -553,7 +553,7 @@ class Studio:
                                  f"// Input: /in/readings.arrow -> Output: stdout Arrow IPC (4 cols: +z_score)"
                         ),
                     }
-            except tc.NoCode:
+            except (tc.NoCode, UntrustedBundle):
                 entry["version"] = None
             snaps.append(entry)
         return snaps, active_blob
