@@ -1,4 +1,4 @@
-# Handoff, 19 December 2026
+# Handoff, 21 December 2026
 
 Everything needed to continue is in this repo or in the pull requests below.
 
@@ -15,8 +15,9 @@ Everything needed to continue is in this repo or in the pull requests below.
 | Language-agnostic polyglot executor & cron | Works. 8 of 8 checks (`exectable.polyglot_demo`) + 18 unit tests. SQL (LakeSail), Rust-WASM, Python, Node.js, and Bash/awk match row-for-row on Iceberg branches; manifest `schedule` maps to AWS EventBridge `cron(...)` |
 | Unified Studio UI & HD walkthrough video | Live at `http://127.0.0.1:18092` (`--profile studio`). Video recorded in [`docs/demo/walkthrough.mp4`](docs/demo/walkthrough.mp4) |
 | PyIceberg fix | **Merged** (`2026-12-20`): [apache/iceberg-python#4936](https://github.com/apache/iceberg-python/pull/4936) |
-| Sail fix | Open: [lakehq/sail#3374](https://github.com/lakehq/sail/pull/3374). The three points from the bot review are fixed, answered, and resolved. A maintainer has to allow CI to run |
-| Iceberg fix | Open (ready for review): [apache/iceberg#19609](https://github.com/apache/iceberg/pull/19609). All Spark/Java CI checks green |
+| Sail fix | **Merged** (`2026-12-21`, approved by `lonless9`): [lakehq/sail#3374](https://github.com/lakehq/sail/pull/3374). Ships in the next Sail release after 0.8.0 |
+| Iceberg fix | Open, waiting for a committer review: [apache/iceberg#19609](https://github.com/apache/iceberg/pull/19609). All CI checks green, no reviews yet |
+| IceAge product | Separate repo [javaids33/iceage](https://github.com/javaids33/iceage), nested in `iceage/` and ignored here. LTS release channels, GitOps export/import, RBAC, tokens, audit chain and the multi-branch demo all work against the quickstart stack. See `iceage/docs/BRANCHES_AND_RELEASES.md` |
 | Paper and Substack article | Written, in [`docs/article`](docs/article). The article is [live on Substack](https://javas33.substack.com/p/your-table-should-know-how-to-rebuild) |
 | AWS version | An idea. No code |
 
@@ -52,8 +53,8 @@ them. Without `--no-deps`, Compose puts them back.
 
 ## Plan
 
-1. Answer reviews on the Sail and PyIceberg pull requests.
-2. Get the PyIceberg fix released before the Iceberg one lands. The reason is in [`upstream`](upstream/README.md).
+1. Wait for a committer review on the Iceberg pull request, and answer it.
+2. Watch for the PyIceberg and Sail releases that include the merged fixes. The order matters; see [`upstream`](upstream/README.md).
 3. Find out whether anyone needs this: compare it with a commit ID on each snapshot, and ask five data teams.
 4. Run one bundled table on real S3 Tables for a month. Its maintenance may remove the code.
 5. Only then: contracts in the manifest, and an AWS prototype. See [the plan](docs/PLAN.md).
